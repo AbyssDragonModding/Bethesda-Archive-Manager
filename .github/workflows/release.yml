@@ -1,0 +1,83 @@
+# Builds the -O3 release of Bethesda Archive Manager on Windows and packages it with
+# raven.dll (the Raven UI library) next to the exe.
+#
+# - Push a tag like `v0.2.0`: builds, then publishes a GitHub release with the zip.
+# - Run it by hand (Actions > Release > Run workflow): builds and uploads the zip as a
+#   workflow artifact only, without making a release.
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to create the release
+
+env:
+  C3C_VERSION: v0.8.6
+  APP: Bethesda-Archive-Manager
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install c3c ${{ env.C3C_VERSION }}
+        run: |
+          $zip = "$env:RUNNER_TEMP\c3.zip"
+          Invoke-WebRequest "https://github.com/c3lang/c3c/releases/download/$env:C3C_VERSION/c3-windows.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\c3"
+          # Find c3c.exe wherever the zip put it, and keep its std lib next to it.
+          $c3c = Get-ChildItem "$env:RUNNER_TEMP\c3" -Recurse -Filter c3c.exe | Select-Object -First 1
+          if (-not $c3c) { throw "c3c.exe not found in the c3c zip" }
+          $c3c.DirectoryName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & $c3c.FullName --version
+
+      - name: Run tests
+        run: c3c test
+
+      - name: Build release
+        # --trust=full lets the copy-raven-dll target copy raven.dll into build\release.
+        run: c3c build "$env:APP-Release" --trust=full
+
+      - name: Package
+        id: package
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0, 7))" }
+          $name = "$env:APP-$version-windows-x64"
+          $dir = "dist\$name"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item "build\release\$env:APP.exe", "build\release\raven.dll", README.md, LICENSE $dir
+          Copy-Item lib\raven.c3l\LICENSE "$dir\LICENSE-raven"
+
+          # Smoke test from the packaged folder: the exe can't even start without
+          # raven.dll beside it, so this also proves the DLL made it into the zip.
+          # It's a GUI-subsystem exe, so wait for it explicitly to get its exit code.
+          $check = Start-Process "$dir\$env:APP.exe" -ArgumentList '--check-ui' -NoNewWindow -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "--check-ui failed with exit code $($check.ExitCode)" }
+
+          Compress-Archive -Path "$dir\*" -DestinationPath "dist\$name.zip"
+          # Debug symbols, kept out of the zip, for reading crash backtraces.
+          Copy-Item "build\release\$env:APP.pdb" "dist\$name.pdb"
+          "name=$name" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            dist/${{ steps.package.outputs.name }}.zip
+            dist/${{ steps.package.outputs.name }}.pdb
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.package.outputs.name }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME "dist\$env:NAME.zip" "dist\$env:NAME.pdb" `
+            --title "$env:APP $env:GITHUB_REF_NAME" --generate-notes

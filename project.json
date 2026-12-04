@@ -27,16 +27,25 @@
   // Architecture and OS target.
   // You can use 'c3c --list-targets' to list all valid targets.
   // "target": "windows-x64",
+  // Run the targets' `exec` commands from the project folder (the default is scripts/).
+  "exec-dir": ".",
   // Targets.
   "targets": {
+    // `c3c test` uses the first target. This one has no `depends-on`, so tests need no
+    // `--trust=full` (they don't use Raven, so testrun.exe doesn't need raven.dll).
+    // `c3c build` skips test targets and builds the app below.
+    "Bethesda-Archive-Manager-Tests": {
+      "type": "test",
+    },
     "Bethesda-Archive-Manager": {
       // Executable or library.
       "type": "executable",
       // shell32 / ole32: dragging files out to Explorer (src/platform/shell_drag.c3)
       // user32 / gdi32: reading the icons of the games' executables (src/platform/exe_icon.c3)
       "linked-libraries": [ "shell32", "ole32", "user32", "gdi32" ],
+      "depends-on": [ "copy-raven-dll" ],
     },
-    // Release build: `c3c build Bethesda-Archive-Manager-Release`, into build/release.
+    // Release build: `c3c build Bethesda-Archive-Manager-Release --trust=full`, into build/release.
     // -O3: unsafe (no bounds / contract checks) but keeps panic messages and backtraces,
     // so crash reports stay useful. The everyday build above stays -O1 (safe).
     "Bethesda-Archive-Manager-Release": {
@@ -45,6 +54,18 @@
       "output": "build/release",
       "opt": "O3",
       "linked-libraries": [ "shell32", "ole32", "user32", "gdi32" ],
+      "depends-on": [ "copy-raven-dll" ],
+    },
+    // Copies raven.dll (the Raven UI library) next to both exes before they are built.
+    // c3c links against raven.lib but never copies the DLL itself. Like any `exec`,
+    // this needs full trust, so build with `c3c build --trust=full`.
+    // /D skips the copy when the DLL is already up to date (a running app locks it).
+    "copy-raven-dll": {
+      "type": "prepare",
+      "exec": [
+        "xcopy /D /Y /Q lib\\raven.c3l\\linked-libs\\windows-x64\\raven.dll build\\",
+        "xcopy /D /Y /Q lib\\raven.c3l\\linked-libs\\windows-x64\\raven.dll build\\release\\",
+      ],
     },
   },
   // Global settings.
