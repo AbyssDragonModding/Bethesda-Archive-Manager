@@ -1,6 +1,7 @@
 # Bethesda Archive Manager (BAM)
 
 Bethesda games keep their meshes, textures, sounds and scripts packed inside **archive files** (`.bsa` and `.ba2`). BAM lets you look inside those archives, copy files out of them, and pack your own mod into a new archive, for every Bethesda game from Morrowind to Starfield, in one fast app.
+<img width="1742" height="1004" alt="image" src="https://github.com/user-attachments/assets/0ae59d2e-2e11-4443-a06d-f2d068d462da" />
 
 ## Getting started
 
