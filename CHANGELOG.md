@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-04
+
+### Added
+
+- **Speed and disk status during jobs.** The status bar shows how fast an extraction or build is going (measured over the last two seconds). When no file has finished for a moment and the files in progress are being written, it says "waiting for the disk to finish writing" with how long it has waited, so a drive that has filled its write cache no longer looks like a frozen job. "Safe mode for damaged archives" now counts the size extracted too.
+
+### Fixed
+
+- **The window could stop updating after a job or after using it.** Frame pacing moved its schedule ahead on every fast frame, so after an extraction or a burst of mouse movement the window slept until that far-off time (minutes after a long extraction) or until the next input. It now never waits more than one 30 fps frame.
+- `BAM_UI_STATS` no longer writes its file from the UI thread: on a busy disk the write could freeze the window. It now also notes where the UI thread waits when it stays in one place for more than a second.
+
 ## [1.1.0] - 2026-12-04
 
 ### Changed
@@ -32,6 +43,7 @@ First release.
 - Create archives for any supported game, with projects to rebuild them in one click and optional texture optimisation while building.
 - New-folder keyboard shortcut in projects.
 
-[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/1.0.0...v1.1.0
 [1.0.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/releases/tag/1.0.0

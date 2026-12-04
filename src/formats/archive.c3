@@ -4,7 +4,7 @@
 *>
 module bam::formats;
 import std::io, std::io::file, std::io::file::mmap, std::io::path, std::collections::list;
-import std::core::mem::allocators;
+import std::core::mem::allocators, std::atomic;
 import bam::formats::codec, bam::formats::bin, bam::formats::dds, bam::formats::bsa, bam::formats::ba2;
 
 excuse NOT_AN_ARCHIVE, UNSUPPORTED_VERSION, CORRUPT_ARCHIVE, ENTRY_OUT_OF_RANGE, NAME_TOO_LONG, EMPTY_ARCHIVE;
@@ -178,6 +178,8 @@ fn void? Archive.extract_as(&self, sz index, String target)
 	@pool()
 	{
 		char[] bytes = self.read(tmem, index)!;
+		disk_writes.add(1);   // from here on the time goes to the disk
+		defer disk_writes.sub(1);
 		String? dir = target.path_tdirname();
 		if (try dir)
 		{
@@ -187,6 +189,12 @@ fn void? Archive.extract_as(&self, sz index, String target)
 		file::save(target, bytes)!;
 	};
 }
+
+<*
+ How many threads are creating or writing an output file right now. The UI
+ reads it to tell a disk that cannot keep up from slow work.
+*>
+Atomic{int} disk_writes;
 
 <*
  Joins a directory and an archive path, using the separator of the OS.

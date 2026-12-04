@@ -5,7 +5,7 @@
  interface are XML templates too (see components.c3).
 *>
 module bam::gui;
-import std::io, std::io::file, std::io::path, std::collections::list, std::math, std::os::env;
+import std::io, std::io::file, std::io::path, std::collections::list, std::math, std::os::env, std::thread, std::atomic;
 import raven;
 import bam::formats, bam::core::detection, bam::core::threading, bam::core::project, bam::core::jobs, bam::diagnostics;
 
@@ -63,7 +63,9 @@ fn void dispatch(Msg msg)
 {
 	if (view.rendering) return; // widgets being synced fire their own events
 	ui_stats.dispatches++;
+	int outer = ui_phase_enter(PHASE_DISPATCH + (int)msg.kind.ordinal);
 	model.update(msg);
+	ui_phase_leave(outer);
 }
 
 // ---------------------------------------------------------------- frame pacing
@@ -110,8 +112,17 @@ fn bool full_rate() => user_active() || (model.job && model.job.is_running());
 fn void on_frame(double delta_seconds, void* user_data)
 {
 	frame_started = raven::get_time();
+	if (ui_stats.on)
+	{
+		if (ui_stats.last_frame > 0) ui_stats.max_gap = math::max(ui_stats.max_gap, frame_started - ui_stats.last_frame);
+		ui_stats.last_frame = frame_started;
+	}
+	int outer = ui_phase_enter(PHASE_FRAME);
 	if (model.job) dispatch({ .kind = JOB_PROGRESS });   // live progress, and the end seen at once
+	ui_phase_enter(PHASE_RENDER);
 	view.render(&model);
+	ui_phase_leave(outer);
+	if (ui_stats.on) ui_stats.max_render = math::max(ui_stats.max_render, raven::get_time() - frame_started);
 }
 
 // ---------------------------------------------------------------- bindings
@@ -190,8 +201,11 @@ fn void on_project_name_changed(Id input, ZString text, void* user_data)
 
 fn void on_tick(Id timer, void* user_data)
 {
+	int outer = ui_phase_enter(PHASE_TICK);
 	dispatch({ .kind = TICK });
+	ui_phase_enter(PHASE_PREFETCH);
 	prefetch_hovered();
+	ui_phase_leave(outer);
 }
 
 <*
@@ -428,10 +442,81 @@ fn void View.render_status(&self, Model* m)
 		self.progress.set_value(m.job.fraction());
 		ui_stats.progress++;
 		bool textures = m.job.kind == BUILD && m.job.phase.load() == (int)BuildPhase.TEXTURES;
-		self.status_message.set_text(string::tformat_zstr("%s %s / %s files · %s",
+		long done = m.job.done.load();
+		long bytes = m.job.bytes.load();
+		job_rate.sample(m.job, done, bytes);
+		self.status_message.set_text(string::tformat_zstr("%s %s / %s files · %s · %s",
 			m.job.kind == EXTRACT ? "Extracting" : textures ? "Processing textures" : "Building",
-			thousands(m.job.done.load()), thousands(m.job.total.load()), human_size(m.job.bytes.load())));
+			thousands(done), thousands(m.job.total.load()), human_size(bytes), job_rate.describe()));
 	}
+}
+
+// ---------------------------------------------------------------- job speed
+
+const double RATE_STEP = 0.25;    // seconds between speed samples
+const int RATE_SAMPLES = 9;       // the speed is measured over the last 2 s
+const double STALL_SECONDS = 1.5; // no file finished for this long: say why
+
+<*
+ Speed of the running job and how long it has gone without finishing a file,
+ for the status bar. Fed every frame by render_status.
+*>
+struct JobRate
+{
+	Job* job;
+	long last_done;
+	double last_change;              // when a file last finished
+	double[RATE_SAMPLES] at;
+	long[RATE_SAMPLES] bytes;
+	int count;
+	double rate;                     // bytes a second
+}
+
+JobRate job_rate;
+
+fn void JobRate.sample(&self, Job* job, long done, long bytes)
+{
+	double now = raven::get_time();
+	// a new job, or a build moving from textures to packing: start over
+	if (job != self.job || done < self.last_done || (self.count && bytes < self.bytes[self.count - 1]))
+	{
+		*self = { .job = job, .last_done = done, .last_change = now };
+	}
+	if (done != self.last_done)
+	{
+		self.last_done = done;
+		self.last_change = now;
+	}
+	if (self.count && now - self.at[self.count - 1] < RATE_STEP) return;
+	if (self.count == RATE_SAMPLES)
+	{
+		for (int i = 1; i < RATE_SAMPLES; i++)
+		{
+			self.at[i - 1] = self.at[i];
+			self.bytes[i - 1] = self.bytes[i];
+		}
+		self.count--;
+	}
+	self.at[self.count] = now;
+	self.bytes[self.count] = bytes;
+	self.count++;
+	double span = now - self.at[0];
+	self.rate = span > 0 ? (double)(bytes - self.bytes[0]) / span : 0;
+}
+
+<* "410.2 MB/s", or why no file has finished for a while. *>
+fn String JobRate.describe(&self)
+{
+	double stalled = raven::get_time() - self.last_change;
+	if (stalled < STALL_SECONDS)
+	{
+		return self.count < 2 ? "measuring speed" : string::tformat("%s/s", human_size_of(self.rate));
+	}
+	if (formats::disk_writes.load() > 0)
+	{
+		return string::tformat("waiting for the disk to finish writing (%.0f s)", stalled);
+	}
+	return string::tformat("no file finished for %.0f s", stalled);
 }
 
 alias ThreadPoolHandle = TaskPool*;
@@ -454,6 +539,10 @@ struct UiStats
 	int loops;
 	int active_loops;
 	int progress;       // updates of the progress bar and counts
+	double last_frame;  // when the previous frame began
+	double max_gap;     // longest time between two frames in this second
+	double max_render;  // longest render (widget updates) in this second
+	long last_done;     // files the job had done at the previous line
 }
 
 UiStats ui_stats;
@@ -471,6 +560,9 @@ fn void ui_stats_open() @private
 		ui_stats.on = true;
 		ui_stats.since = raven::get_time();
 		ui_stats.first_frame = ui_frame_index();
+		(void)watchdog.lock.init();
+		watchdog.pending.init(mem);
+		(void)watchdog.thread.create(&watchdog_main, null);
 	};
 }
 
@@ -491,9 +583,17 @@ fn void ui_stats_tick() @private
 	if (span < 1.0) return;
 	ulong frame = ui_frame_index();
 	bool running = model.job && model.job.is_running();
-	(void)io::fprintfn(&ui_stats.out, "t=%.1f span=%.2fs frames=%d renders=%d dispatches=%d loops=%d active=%d progress=%d job=%s",
-		now, span, frame - ui_stats.first_frame, ui_stats.renders, ui_stats.dispatches, ui_stats.loops, ui_stats.active_loops, ui_stats.progress, running ? "running" : "-");
-	(void)ui_stats.out.flush();
+	long done = model.job ? model.job.done.load() : 0;
+	// queued for the watchdog thread: a file write could wait on a busy disk,
+	// and the UI thread must never wait for one
+	watchdog.lock.lock();
+	defer watchdog.lock.unlock();
+	watchdog.pending.appendf("t=%.1f span=%.2fs frames=%d renders=%d dispatches=%d loops=%d active=%d progress=%d maxgap=%.0fms maxrender=%.1fms files=%d job=%s\n",
+		now, span, frame - ui_stats.first_frame, ui_stats.renders, ui_stats.dispatches, ui_stats.loops, ui_stats.active_loops, ui_stats.progress,
+		ui_stats.max_gap * 1000, ui_stats.max_render * 1000, done - ui_stats.last_done, running ? "running" : "-");
+	ui_stats.last_done = done;
+	ui_stats.max_gap = 0;
+	ui_stats.max_render = 0;
 	ui_stats.since = now;
 	ui_stats.first_frame = frame;
 	ui_stats.renders = 0;
@@ -503,9 +603,116 @@ fn void ui_stats_tick() @private
 	ui_stats.progress = 0;
 }
 
+// Watchdog (BAM_UI_STATS only): the UI thread notes which step it is in;
+// another thread writes it down when the UI thread stays in one step for
+// more than WATCHDOG_SECONDS, which tells where a frozen window waits.
+
+const int PHASE_LOOP = 1;
+const int PHASE_PACING = 2;
+const int PHASE_WAIT_FRAME = 3;   // inside raven::wait_frame, outside our callbacks
+const int PHASE_FRAME = 4;
+const int PHASE_RENDER = 5;
+const int PHASE_TICK = 6;
+const int PHASE_PREFETCH = 7;
+const int PHASE_DISPATCH = 100;   // + the MsgKind of the message
+const double WATCHDOG_SECONDS = 1.0;
+
+struct Watchdog
+{
+	Thread thread;
+	Mutex lock;            // guards `pending`
+	DString pending;       // lines of the UI thread, written to the file by this thread
+	Atomic{int} phase;
+	Atomic{long} since_us; // when the phase began, raven::get_time in µs
+	Atomic{bool} stop;
+}
+
+Watchdog watchdog;
+
+<* Notes the step the UI thread enters; returns the one it leaves, for ui_phase_leave. *>
+fn int ui_phase_enter(int phase)
+{
+	if (!ui_stats.on) return 0;
+	int old = watchdog.phase.load();
+	watchdog.phase.store(phase);
+	watchdog.since_us.store((long)(raven::get_time() * 1e6));
+	return old;
+}
+
+fn void ui_phase_leave(int outer) => (void)ui_phase_enter(outer);
+
+fn String phase_name(int phase)
+{
+	switch (phase)
+	{
+		case PHASE_LOOP: return "main loop";
+		case PHASE_PACING: return "frame pacing sleep";
+		case PHASE_WAIT_FRAME: return "raven::wait_frame (Raven itself)";
+		case PHASE_FRAME: return "on_frame";
+		case PHASE_RENDER: return "View.render";
+		case PHASE_TICK: return "on_tick";
+		case PHASE_PREFETCH: return "prefetch_hovered";
+		default:
+			if (phase >= PHASE_DISPATCH) return string::tformat("Model.update(%s)", MsgKind::values[phase - PHASE_DISPATCH]);
+			return "?";
+	}
+}
+
+fn int watchdog_main(void* arg)
+{
+	@pool_init(mem, 64 * 1024)   // a new thread: its temp allocator is not made for it
+	{
+		watchdog_loop();
+	};
+	return 0;
+}
+
+fn void watchdog_loop()
+{
+	int reported_phase = -1;
+	long reported_since = -1;
+	while (!watchdog.stop.load())
+	{
+		(void)thread::sleep_ms(100);
+		watchdog_write_pending();
+		int phase = watchdog.phase.load();
+		long since = watchdog.since_us.load();
+		double stuck = raven::get_time() - (double)since / 1e6;
+		if (stuck < WATCHDOG_SECONDS) continue;
+		if (phase == reported_phase && since == reported_since) continue;   // once per stall
+		reported_phase = phase;
+		reported_since = since;
+		@pool()
+		{
+			(void)io::fprintfn(&ui_stats.out, "WATCHDOG t=%.1f UI thread stuck for %.1fs in: %s",
+				raven::get_time(), stuck, phase_name(phase));
+			(void)ui_stats.out.flush();
+		};
+	}
+	watchdog_write_pending();
+}
+
+<* Watchdog thread: writes the lines the UI thread queued (the only writer of the file). *>
+fn void watchdog_write_pending()
+{
+	@pool()
+	{
+		watchdog.lock.lock();
+		String lines = watchdog.pending.tcopy_str();
+		watchdog.pending.clear();
+		watchdog.lock.unlock();
+		if (!lines.len) return;
+		(void)ui_stats.out.write(lines);
+		(void)ui_stats.out.flush();
+	};
+}
+
 fn void ui_stats_close() @private
 {
 	if (!ui_stats.on) return;
+	watchdog.stop.store(true);
+	(void)watchdog.thread.join();   // it writes what is left before it ends
+	watchdog.pending.free();
 	(void)ui_stats.out.close();
 	ui_stats.on = false;
 }
@@ -560,12 +767,21 @@ fn int run(String[] args)
 	while (true)
 	{
 		double now = raven::get_time();
-		if (now < next_due && !full_rate()) threading::sleep_precise(next_due - now, true);
+		ui_phase_enter(PHASE_PACING);
+		// never more than one interval: the schedule cannot hold the window back further
+		if (now < next_due && !full_rate()) threading::sleep_precise(math::min(next_due - now, UNATTENDED_FRAME), true);
+		ui_phase_enter(PHASE_WAIT_FRAME);
 		frame_started = -1;
 		if (!raven::wait_frame(-1.0)) break;
+		ui_phase_enter(PHASE_LOOP);
 		double started = frame_started >= 0 ? frame_started : raven::get_time();
-		// back on the grid after a busy frame; a new grid after an idle wait
-		next_due = started >= next_due + UNATTENDED_FRAME ? started + UNATTENDED_FRAME : next_due + UNATTENDED_FRAME;
+		// The next frame is due one interval after the last one on the grid, but
+		// never further than one interval after this frame: at full rate frames
+		// come faster than the grid, and moving it on by an interval each time
+		// put it seconds ahead (after a 100 s job, the window then slept for
+		// minutes until some input). A frame later than the grid starts a new one.
+		next_due = math::min(next_due + UNATTENDED_FRAME, started + UNATTENDED_FRAME);
+		if (next_due <= started) next_due = started + UNATTENDED_FRAME;
 		view.render(&model);   // anything the frame callback did not see (cheap when clean)
 		// a running job asks for the next frame itself: its counters move
 		// without any event, and the frame is where they are read

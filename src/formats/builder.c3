@@ -329,6 +329,8 @@ fn void? Builder.commit(&self, sz index, Packed* p)
 		}
 	}
 	if (!self.opt.target.is_ba2() && self.cursor + p.data.len > (ulong)uint::max) return ARCHIVE_TOO_LARGE~;
+	disk_writes.add(1);
+	defer disk_writes.sub(1);
 	self.out.write(p.data)!;
 	self.cursor += p.data.len;
 	self.bytes_in += p.size;

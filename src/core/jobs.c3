@@ -235,6 +235,7 @@ fn void extract_with_processes(Job* job) @private
 	Process[8] running;
 	bool[8] alive;
 	String[8] lists;
+	sz[8] next;      // the next file of each worker's list: workers go in order
 	@pool()
 	{
 		// group by archive (in order of first appearance), then by index
@@ -309,7 +310,13 @@ fn void extract_with_processes(Job* job) @private
 				still_running = true;
 				foreach (c : buf[:n])
 				{
-					if (c == '+') job.done.add(1);
+					sz i = (sz)p * per + next[p];
+					if (c == '+' || c == '!') next[p]++;
+					if (c == '+')
+					{
+						job.done.add(1);
+						if (i < count) job.bytes.add(order[i].archive.entries[order[i].index].size);
+					}
 					if (c == '!')
 					{
 						job.done.add(1);
@@ -593,7 +600,10 @@ fn void texture_one(void* ctx, sz k) @private
 		{
 			case CONVERTED:
 				defer free(r.data.ptr);
-				if (catch err = file::save(job.tex_paths[k], r.data))
+				formats::disk_writes.add(1);
+				fault err = @catch(file::save(job.tex_paths[k], r.data));
+				formats::disk_writes.sub(1);
+				if (err)
 				{
 					job.record_error(err, job.tex_paths[k]);
 					return;
