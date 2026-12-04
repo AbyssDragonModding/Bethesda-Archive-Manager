@@ -170,6 +170,7 @@ If extracting a particular archive keeps closing the app, turn on **Safe mode fo
 | Ctrl+E | Extract the selected files |
 | Ctrl+Shift+E | Extract everything |
 | Ctrl+W | Close the open archives |
+| Ctrl+Shift+N | New folder |
 | Ctrl+N | New project |
 | Ctrl+S | Save the project |
 | Ctrl+B | Build the archive |
