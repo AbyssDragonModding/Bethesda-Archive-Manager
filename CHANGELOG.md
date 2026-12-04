@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
 ### Changed
 
 - **Live extraction progress.** While an extraction or build runs, the progress bar and the file count follow the work as it happens, updated every frame instead of four times a second. The "Extracted … files" message appears the moment the job ends.
@@ -26,5 +28,6 @@ First release.
 - Create archives for any supported game, with projects to rebuild them in one click and optional texture optimisation while building.
 - New-folder keyboard shortcut in projects.
 
-[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/1.0.0...HEAD
+[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/1.0.0...v1.1.0
 [1.0.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/releases/tag/1.0.0
