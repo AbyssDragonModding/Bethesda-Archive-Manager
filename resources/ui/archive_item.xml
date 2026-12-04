@@ -1,0 +1,2 @@
+<!-- One archive under a game in the explorer (the text and tooltip are set in code). -->
+<Button Style="Flat" OnClicked="game.open_archive" Slot.HAlign="Left"/>

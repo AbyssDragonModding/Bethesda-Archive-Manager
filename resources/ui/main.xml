@@ -1,0 +1,132 @@
+<Window Title="Bethesda Archive Manager" CustomHeader="true" Width="1360" Height="840" MinWidth="960" MinHeight="560">
+	<!--
+      Bethesda Archive Manager — main window.
+      Widgets with a Name are bound in src/gui/view.c3; OnClicked/OnChanged strings
+      are actions dispatched to Model.update() in src/gui/state.c3.
+      Repeated pieces (game entries, archive items, the error dialog) are
+      their own XML files next to this one.
+    -->
+	<Shortcut Keys="Ctrl+O" Action="archive.open"/>
+	<Shortcut Keys="Ctrl+E" Action="archive.extract_selected"/>
+	<Shortcut Keys="Ctrl+Shift+E" Action="archive.extract_all"/>
+	<Shortcut Keys="Ctrl+N" Action="project.new"/>
+	<Shortcut Keys="Ctrl+S" Action="project.save"/>
+	<Shortcut Keys="Ctrl+B" Action="project.build"/>
+	<Shortcut Keys="Ctrl+F" Action="focus:filter"/>
+	<Shortcut Keys="Ctrl+W" Action="archive.close"/>
+	<Shortcut Keys="Escape" Action="job.cancel"/>
+	<Shortcut Keys="Ctrl+Shift+N" Action="project.new_folder"/>
+	<Overlay Name="overlay">
+		<VBox Spacing="0">
+			<!-- Title bar: the window has no OS frame (CustomHeader). Dragging empty
+             space moves the window, a double click maximizes it; the bar draws
+             its own minimize / maximize / close buttons. -->
+			<HeaderBar Name="toolbar" Title="" Buttons="All" Slot.HAlign="Fill">
+				<Label Name="app_title" TextSize="15" Slot.VAlign="Center" Slot.Padding="4,0,12,0">Bethesda Archive Manager</Label>
+				<HBox Spacing="8">
+					<Spacer Slot.Fill="1" Width="32"/>
+					<Button Text="Open Archive…" Style="Flat" OnClicked="archive.open" Tooltip="Look inside a game archive (.bsa or .ba2) from anywhere on your PC. (Ctrl+O)"/>
+					<Separator Orientation="Vertical"/>
+					<Button Text="New Project" Style="Flat" OnClicked="project.new" Tooltip="Start making your own archive: add your mod's files, then build. (Ctrl+N)"/>
+					<Button Text="Open Project…" Style="Flat" OnClicked="project.open" Tooltip="Continue a project you saved earlier (.bamproj)."/>
+					<Button Text="Save Project" Style="Flat" OnClicked="project.save" Tooltip="Save the project's file list and settings so you can rebuild later. Your mod's files are not copied. (Ctrl+S)"/>
+				</HBox>
+				<HBox Spacing="6" Slot.Padding="8,4" Slot.HAlign="Right">
+					<Button Name="theme_button" Text="◐ Theme" Style="Flat" OnClicked="view.theme" Tooltip="Switch between dark and light. Until you click, it follows your Windows setting."/>
+					<Button Text="Logs" Style="Flat" OnClicked="help.logs" Tooltip="Open the folder with the app's logs and crash reports, handy for bug reports."/>
+				</HBox>
+			</HeaderBar>
+			<Separator/>
+			<Splitter Slot.Fill="1" MinPaneSize="180">
+				<!-- Left: game & archive explorer -->
+				<VBox Slot.Fill="1.4" Spacing="4" Slot.Padding="8">
+					<Label TextSize="12" Opacity="0.65">GAMES</Label>
+					<ScrollBox Name="games_scroll" Slot.Fill="1">
+						<VBox Name="games" Spacing="2"/>
+					</ScrollBox>
+					<Label Name="games_hint" Wrap="true" Opacity="0.6" TextSize="12">Double-click an archive to open it (Ctrl / Shift + click selects several). Uninstalled games are hidden.</Label>
+				</VBox>
+				<!-- Center: archive contents -->
+				<VBox Slot.Fill="3.0" Spacing="6" Slot.Padding="8">
+					<HBox Spacing="8">
+						<VBox Slot.Fill="1" Spacing="0">
+							<!-- ✕ closes what is on show, like the close button of a tab -->
+							<HBox Spacing="2">
+								<Label Name="view_title" TextSize="16" Slot.VAlign="Center">No archive open</Label>
+								<Button Name="btn_close" Text="✕" Style="Flat" OnClicked="archive.close" Slot.VAlign="Center" Tooltip="Close what is shown here. (Ctrl+W)"/>
+							</HBox>
+							<Label Name="view_info" Opacity="0.65" TextSize="12">Pick an archive on the left, open one, or start a project.</Label>
+						</VBox>
+						<TextInput Name="filter" Placeholder="Filter files…  (Ctrl+F)" Width="164" Tooltip="Show only the files whose path contains this text, for example iron or _n.dds. Esc clears it."/>
+						<Button Text="Select All" Style="Flat" OnClicked="tree.select_all" Slot.VAlign="Center" Tooltip="Select every file in the list. (Ctrl+A)"/>
+						<Button Text="Select None" Style="Flat" OnClicked="tree.select_none" Slot.VAlign="Center" Tooltip="Clear the selection."/>
+						<Button Name="btn_extract_selected" Text="Extract Selected" OnClicked="archive.extract_selected" Slot.VAlign="Center" Tooltip="Copy the selected files and folders out of the archive into a folder you choose. (Ctrl+E)"/>
+						<Button Name="btn_extract_all" Text="Extract All" Style="Primary" OnClicked="archive.extract_all" Slot.VAlign="Center" Tooltip="Copy every file out of the archive into a folder you choose. (Ctrl+Shift+E)"/>
+					</HBox>
+					<!-- Folders and files, like a file manager: Ctrl / Shift + click to select several.
+                     Drag items out to Explorer to extract them; drop files from Explorer to add them. -->
+					<!-- the texture types of a project are pills painted over the tree (components.c3, paint_tags) -->
+					<Overlay Name="tree_box" Slot.Fill="1">
+						<TreeView Name="tree"/>
+					</Overlay>
+					<Label Name="tree_hint" TextSize="12" Opacity="0.6">Ctrl / Shift + click selects several · drag out to Explorer to extract · drop files here to add them · right-click for more</Label>
+				</VBox>
+				<!-- Right: creation & build settings (scrolling), the selected file below them -->
+				<VBox Slot.Fill="1.25" Spacing="0">
+					<ScrollBox Slot.Fill="1">
+						<VBox Spacing="8" Slot.Padding="10">
+							<Label TextSize="12" Opacity="0.65">EXTRACTING</Label>
+							<Checkbox Name="opt_processes" Text="Safe mode for damaged archives" Style="Switch" OnChanged="extract.safe_mode" Tooltip="Extracts in separate helper programs, so a broken file can't crash the app: the rest still comes out and the bad files are counted as failed. A little slower, and errors give less detail. Leave off for normal use."/>
+							<Label TextSize="12" Opacity="0.6" Wrap="true">Turn on if extracting an archive closes the app.</Label>
+							<Separator Slot.Padding="0,6"/>
+							<Label TextSize="12" Opacity="0.65">CREATING ARCHIVES</Label>
+							<Label>Target Version</Label>
+							<ComboBox Name="target" OnChanged="build.target" Tooltip="The game your archive is for. Each game reads its own kind of archive, so pick the one your mod is for."/>
+							<Label Name="codec_label" Opacity="0.65" TextSize="12" Tooltip="Set by the game you picked.">Compression: LZ4</Label>
+							<Label>Compression Level</Label>
+							<ComboBox Name="level" OnChanged="build.level" Selected="2" Tooltip="How much to shrink the files. Higher makes a smaller archive but takes longer to build. None stores them as they are, the fastest to build and load.">
+								<Item Text="None (store)"/>
+								<Item Text="Fast (1)"/>
+								<Item Text="Normal (6)"/>
+								<Item Text="Nine (Max)"/>
+							</ComboBox>
+							<Label Slot.Padding="0,6,0,0">Archive Options</Label>
+							<Checkbox Name="opt_retain" Text="Retain Strings" OnChanged="build.retain" Tooltip="Lets the game keep this archive's file names in memory. Bethesda's own archives have it on: leave it on unless you know you need it off. (.bsa only)"/>
+							<Checkbox Name="opt_embed" Text="Embed File Names" OnChanged="build.embed" Tooltip="Stores each file's full path next to its data. Some of Bethesda's archives use it; most mods leave it off. (.bsa for Fallout 3 and newer)"/>
+							<Checkbox Name="opt_align" Text="Align Blocks" OnChanged="build.align" Tooltip="Pads the files inside the archive to even 16-byte steps. Makes the archive a little bigger; leave it off unless a tool asks for it."/>
+							<Separator Slot.Padding="0,6"/>
+							<Label TextSize="12" Opacity="0.65">PROJECT</Label>
+							<TextInput Name="project_name" Placeholder="Untitled" Tooltip="Your project's name. It is also the suggested name of the saved project and of the archive you build."/>
+							<Label Name="project_source" Wrap="true" Opacity="0.65" TextSize="12">No source folder</Label>
+							<Label Name="project_stats" Opacity="0.65" TextSize="12">0 files staged</Label>
+							<Button Text="Add Folder…" OnClicked="project.add_folder" Tooltip="Pick your mod's folder, the one holding meshes, textures and so on. Everything in it is added, keeping its folders."/>
+							<Button Text="Show Project Files" Style="Flat" OnClicked="project.show" Tooltip="Go back to your project's files after looking inside an archive."/>
+							<Button Name="btn_build" Text="Build Archive…" Style="Primary" OnClicked="project.build" Tooltip="Make the archive from the files that are not dimmed. You choose where to save it. (Ctrl+B)"/>
+						</VBox>
+					</ScrollBox>
+					<Separator/>
+					<!-- always in view: the details of the focused item and, for a texture, its preview -->
+					<VBox Spacing="6" Slot.Padding="10">
+						<Label TextSize="12" Opacity="0.65">SELECTED FILE</Label>
+						<!-- the selected texture (.dds), filled in by src/gui/preview.c3 -->
+						<Image Name="preview" Height="220" MinHeight="220" Stretch="Fit" Visibility="Collapsed"/>
+						<Label Name="details" Wrap="true" Selectable="true" TextSize="12" Opacity="0.85">Nothing selected</Label>
+					</VBox>
+				</VBox>
+			</Splitter>
+			<Separator/>
+			<!-- Status bar -->
+			<Border Name="statusbar" Padding="10,4">
+				<HBox Spacing="14">
+					<Label Name="status_game" Slot.VAlign="Center" TextSize="12">Detecting games…</Label>
+					<Label Name="status_selection" Slot.VAlign="Center" TextSize="12"/>
+					<Label Name="status_message" Slot.VAlign="Center" TextSize="12" Slot.Fill="1" Opacity="0.75"/>
+					<ProgressBar Name="progress" Width="220" Visibility="Collapsed" Slot.VAlign="Center"/>
+					<Button Name="btn_cancel" Text="Cancel" Style="Flat" OnClicked="job.cancel" Visibility="Collapsed"/>
+					<Label Name="status_cpu" Slot.VAlign="Center" TextSize="12">CPU: 0%</Label>
+				</HBox>
+			</Border>
+		</VBox>
+		<Toast Name="toast" Slot.HAlign="Center" Slot.VAlign="Bottom" Slot.Padding="0,0,0,48"/>
+	</Overlay>
+</Window>

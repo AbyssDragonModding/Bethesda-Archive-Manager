@@ -1,0 +1,28 @@
+<!--
+  The error dialog: what happened, which file, what to try, and where in the
+  code it was raised. src/gui/components.c3 fills the named labels from an
+  ErrorReport (src/diagnostics/error.c3) and opens it as a modal dialog.
+-->
+<Border Padding="22,20,22,18" MinWidth="560">
+    <VBox Spacing="10">
+        <Label Name="title" TextSize="19"/>
+        <Label Name="summary" TextSize="14" Wrap="true"/>
+        <Label Name="subject" Wrap="true" Selectable="true" Opacity="0.7"/>
+
+        <Label TextSize="14" Slot.Padding="0,6,0,0">Suggested fixes</Label>
+        <Label Name="remediation" Wrap="true"/>
+
+        <Separator/>
+        <Label TextSize="12" Opacity="0.6">Debugging information</Label>
+        <Border Padding="10,8" CornerRadius="6" Background="#80808020">
+            <Label Name="debug" TextSize="12" Selectable="true"/>
+        </Border>
+
+        <HBox Spacing="8" Slot.Padding="0,8,0,0">
+            <Spacer Slot.Fill="1"/>
+            <Button Text="Copy Details" OnClicked="error.copy" Tooltip="Copy the full report, ready to paste into a bug report."/>
+            <Button Text="Open Log Folder" OnClicked="error.logs" Tooltip="Open the folder with the app's logs and crash reports."/>
+            <Button Text="Close" Style="Primary" OnClicked="error.close"/>
+        </HBox>
+    </VBox>
+</Border>

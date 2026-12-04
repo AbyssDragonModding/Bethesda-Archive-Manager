@@ -1,0 +1,120 @@
+<!--
+  The texture dialog: opens when a build includes .dds files. Which game
+  the archive is for, the downscale, the mipmap filter, and per kind of map
+  the format, colour space and mipmaps. Picking a game resets the rows to
+  that game's defaults (src/textures/presets.c3); every value can then be
+  changed. src/gui/components.c3 fills and reads the named widgets.
+-->
+<Border Padding="22,20,22,18" MinWidth="720">
+    <VBox Spacing="10">
+        <Label TextSize="19">Process textures</Label>
+        <Label Name="summary" Wrap="true" Opacity="0.75"/>
+
+        <HBox Spacing="12">
+            <VBox Spacing="4" Slot.Fill="1">
+                <Label>Game</Label>
+                <ComboBox Name="game" OnChanged="tex.game" Tooltip="The game the textures are for. Picking one fills in the right settings below."/>
+            </VBox>
+            <VBox Spacing="4" Slot.Fill="1">
+                <Label>Downscale</Label>
+                <ComboBox Name="downscale" Tooltip="Make the textures smaller: they take less memory and disk space but look less sharp. Good for performance or lite versions of a mod.">
+                    <Item Text="Keep size"/>
+                    <Item Text="50%"/>
+                    <Item Text="25%"/>
+                    <Item Text="12.5%"/>
+                </ComboBox>
+            </VBox>
+            <VBox Spacing="4" Slot.Fill="1">
+                <Label>Mipmap filter</Label>
+                <ComboBox Name="filter" Tooltip="How the smaller copies of each texture (mipmaps) are worked out. The default suits almost everything."/>
+            </VBox>
+        </HBox>
+        <Checkbox Name="separate_alpha" Text="Shrink transparency on its own (textures with transparency)" Tooltip="Works out the see-through part of each mipmap separately from the colour. Leave on unless see-through edges such as hair or leaves look wrong from a distance."/>
+        <Checkbox Name="downscale_ui" Text="Also downscale UI icons and HUD textures" Tooltip="Menu and HUD textures are normally kept full size so they stay sharp on screen."/>
+        <Checkbox Name="write_srgb" Text="Mark colour textures as sRGB (Starfield)" Tooltip="Starfield expects its colour textures to be marked as sRGB; the older games expect them unmarked. Picking the game sets this for you."/>
+
+        <Separator/>
+        <Label TextSize="14">Format by kind of map</Label>
+        <Label TextSize="12" Opacity="0.6" Wrap="true">The kind comes from the file name (_n normal, _p parallax, _rough, _ao …), the folder (interface = UI) or the tag you set. Transparency is detected from the pixels.</Label>
+        <HBox Spacing="8">
+            <Label Name="kind0" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt0" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space0" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips0" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind1" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt1" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space1" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips1" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind2" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt2" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space2" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips2" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind3" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt3" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space3" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips3" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind4" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt4" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space4" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips4" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind5" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt5" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space5" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips5" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind6" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt6" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space6" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips6" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+        <HBox Spacing="8">
+            <Label Name="kind7" Width="250" Slot.VAlign="Center"/>
+            <ComboBox Name="fmt7" Width="190" Tooltip="The compression format for this kind of texture. The game you picked chooses a good one."/>
+            <ComboBox Name="space7" Width="110" Tooltip="sRGB for colour textures; Linear for data such as normal, roughness and height maps.">
+                <Item Text="sRGB"/>
+                <Item Text="Linear"/>
+            </ComboBox>
+            <Checkbox Name="mips7" Text="Mipmaps" Slot.VAlign="Center" Tooltip="Mipmaps are smaller copies the game uses for things far away. Keep them for 3D textures; menus don't need them. A downscaled texture always gets new ones."/>
+        </HBox>
+
+        <HBox Spacing="8" Slot.Padding="0,8,0,0">
+            <Button Text="Reset to Game Defaults" Style="Flat" OnClicked="tex.reset" Tooltip="Put every format, colour space and mipmap setting back to what suits the chosen game."/>
+            <Spacer Slot.Fill="1"/>
+            <Button Text="Cancel" OnClicked="tex.cancel" Tooltip="Don't build anything."/>
+            <Button Text="Build Without Changes" OnClicked="tex.skip" Tooltip="Build the archive with your textures exactly as they are."/>
+            <Button Text="Process &amp; Build" Style="Primary" OnClicked="tex.apply" Tooltip="Convert copies of your textures with these settings, then build the archive. Your original files are not changed."/>
+        </HBox>
+    </VBox>
+</Border>

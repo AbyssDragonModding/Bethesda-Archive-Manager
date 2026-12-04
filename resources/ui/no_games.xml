@@ -1,0 +1,3 @@
+<!-- Shown in the explorer when no supported game is installed. -->
+<Label Wrap="true" Opacity="0.7">No supported game was found.
+Use Open Archive… or drop a .bsa / .ba2 on the window.</Label>

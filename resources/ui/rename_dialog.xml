@@ -1,0 +1,18 @@
+<!--
+  The name dialog of a project: rename a file or folder (right click › Rename…, or F2)
+  or name a new folder (right click › New Folder…).
+  src/gui/components.c3 fills it and answers with a RENAME_ITEM or NEW_FOLDER message.
+-->
+<Border Padding="22,20,22,18" MinWidth="440">
+    <VBox Spacing="10">
+        <Label Name="title" TextSize="17">Rename</Label>
+        <Label Name="where" TextSize="12" Opacity="0.65" Wrap="true"/>
+        <TextInput Name="name"/>
+        <Label Name="note" TextSize="12" Opacity="0.6" Wrap="true"/>
+        <HBox Spacing="8" Slot.Padding="0,8,0,0">
+            <Spacer Slot.Fill="1"/>
+            <Button Text="Cancel" OnClicked="rename.cancel"/>
+            <Button Name="ok" Text="Rename" Style="Primary" OnClicked="rename.ok"/>
+        </HBox>
+    </VBox>
+</Border>

@@ -1,0 +1,30 @@
+<!--
+  One installed game in the explorer: its icon, the title (click to
+  collapse / expand) and the list of its archives (archive_item.xml).
+  The header and, while the game is expanded, the filter box under it
+  ("*textures | *meshes": any of the patterns) share one tinted panel,
+  "head", across the explorer's width; its tint follows the theme (set in
+  code, tint_game_headers). Instantiated once per detected game by
+  src/gui/components.c3, which fills the named widgets. The icon is the one
+  of the game's executable; when it cannot be read, a badge with the game's
+  initials and colour shows instead.
+-->
+<VBox Spacing="2">
+	<Border Name="head" CornerRadius="6" Padding="4">
+		<VBox Spacing="4">
+			<HBox Spacing="8">
+				<Image Name="icon" Width="30" Height="30" Stretch="Fit" Slot.VAlign="Center" Visibility="Collapsed"/>
+				<Border Name="badge" CornerRadius="7" Padding="0" MinWidth="34" MinHeight="28" Slot.VAlign="Center">
+					<Label Name="initials" TextSize="12" Color="#FFFFFF" Slot.HAlign="Center" Slot.VAlign="Center"/>
+				</Border>
+				<Button Name="title" Style="Flat" OnClicked="game.toggle" Slot.Fill="1" Slot.HAlign="Left"/>
+				<Label Name="count" TextSize="12" Opacity="0.55" Slot.VAlign="Center" Slot.Padding="0,0,6,0"/>
+			</HBox>
+			<TextInput Name="archive_filter" Placeholder="Filter: *textures | *meshes" Slot.Padding="38,0,0,0" Visibility="Collapsed" Tooltip="Type part of a name to show only matching archives. * stands for any text: *textures shows every texture archive. Use | to look for several at once: *textures | *meshes. Esc clears it."/>
+		</VBox>
+	</Border>
+	<VBox Name="archives" Spacing="0" Slot.Padding="38,0,0,6">
+		<Label Name="no_match" Opacity="0.6" TextSize="12" Visibility="Collapsed">No archive matches the filter.</Label>
+		<!-- the archive buttons follow (archive_item.xml) -->
+	</VBox>
+</VBox>
