@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **One screen update per frame.** Several changes arriving in the same frame now update the window once instead of once each.
 - **The window stays responsive during big jobs.** Extraction and build threads, and the worker processes of "Safe mode for damaged archives", run below normal priority, so the interface always gets the CPU it needs.
 
+### Fixed
+
+- The release workflow now checks out the repository with a plain clone by tag name: `actions/checkout` cannot fetch commits of a SHA-256 repository like this one, so no release could be built before.
+
 ### Added
 
 - `BAM_UI_STATS` environment variable: set it to a file path and BAM writes, once a second, how many frames it drew, how often the window was updated and how often the progress was refreshed. Meant for measuring; it does nothing when not set.

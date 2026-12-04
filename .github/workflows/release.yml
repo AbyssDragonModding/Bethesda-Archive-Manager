@@ -25,7 +25,13 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object IDs. actions/checkout fetches the
+      # commit by its ID, which GitHub refuses for SHA-256 repositories
+      # ("couldn't find remote ref <id>"); a clone by tag or branch name works.
+      - name: Check out ${{ github.ref_name }}
+        run: |
+          git clone --depth 1 --branch "$env:GITHUB_REF_NAME" "https://github.com/$env:GITHUB_REPOSITORY.git" .
+          git log -1 --format="%H %s"
 
       - name: Install c3c ${{ env.C3C_VERSION }}
         run: |
