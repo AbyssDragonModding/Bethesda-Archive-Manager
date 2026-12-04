@@ -787,6 +787,7 @@ fn void delete_selected_files()
 	if (model.mode != PROJECT || !model.selection.len()) return;
 	remember_open_folders();
 	dispatch({ .kind = DELETE_FILES });
+	view.render(&model);     // now: the rebuild of the tree reopens the folders
 	forget_open_folders();   // used by the render, or nothing was removed
 }
 
@@ -883,6 +884,7 @@ fn void on_rename_closed(Id content, CInt result, void* user_data) @private
 			remember_open_folders(old, fresh);
 			dispatch({ .kind = RENAME_ITEM, .index = rename_node, .text = name });
 		}
+		view.render(&model);     // now: the rebuild of the tree reopens the folders
 		forget_open_folders();   // used by the render, or the name was refused
 	};
 }

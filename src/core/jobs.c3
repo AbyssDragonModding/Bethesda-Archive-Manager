@@ -199,6 +199,7 @@ fn int extract_main(void* arg) @private
 fn int extract_main_body(void* arg) @private
 {
 	Job* job = arg;
+	threading::lower_thread_priority();   // background work: the UI thread goes first
 	diagnostics::set_activity("extracting", job.items.len() ? job.items[0].archive.file_path : "");
 	(void)path::mkdir(job.out_dir, true);
 	if (job.use_processes)
@@ -344,6 +345,7 @@ fn int by_index(ExtractItem* a, ExtractItem* b) @private
 *>
 fn int run_worker(String out_dir, String list_file)
 {
+	threading::lower_thread_priority();   // like the in-process workers: the UI keeps the CPU it needs
 	char[]? text = file::load(mem, list_file);
 	if (catch text) return 3;
 	defer free(text);
@@ -441,6 +443,7 @@ fn int build_main(void* arg) @private
 fn int build_main_body(void* arg) @private
 {
 	Job* job = arg;
+	threading::lower_thread_priority();
 	diagnostics::set_activity("building", job.out_path);
 	defer diagnostics::set_activity("idle", "");
 	defer job.window.free();

@@ -2,7 +2,9 @@
  Model and Update of the modified ELM architecture.
 
  Widgets never change state themselves: their callbacks turn into a Msg and
- go through gui::dispatch(), which calls Model.update() and then View.render().
+ go through gui::dispatch(), which calls Model.update() at once; View.render()
+ follows once per frame (gui::on_frame): at the display rate while the user
+ works the window or a job runs, at most 30 times a second otherwise.
  update() mutates the model and marks which parts of the view are dirty, so
  render() only touches the widgets that need it.
 *>
@@ -54,6 +56,7 @@ enum MsgKind : char
 	EXTRACT_ALL,
 	CANCEL_JOB,
 	TICK,
+	JOB_PROGRESS,       // every frame while a job runs: its counters, and its end
 	NEW_PROJECT,
 	RENAME_PROJECT,     // text: the name typed in the project panel
 	OPEN_PROJECT,
@@ -439,6 +442,8 @@ fn void Model.update(&self, Msg msg)
 			}
 		case TICK:
 			self.on_tick();
+		case JOB_PROGRESS:
+			self.poll_job();
 		case NEW_PROJECT:
 			self.project.reset();
 			self.project.options.target = self.games.len() ? self.games[0].def.default_target : SKYRIM_SE;
@@ -1010,6 +1015,16 @@ fn void Model.on_tick(&self)
 			self.dirty |= DIRTY_THEME;
 		}
 	}
+	self.poll_job();
+}
+
+<*
+ Shows where the job is (DIRTY_JOB: the bar and the counts), and once it
+ has ended, its result. Every frame while it runs (JOB_PROGRESS), so the
+ progress follows the workers live; the tick does it too.
+*>
+fn void Model.poll_job(&self)
+{
 	if (!self.job) return;
 	self.dirty |= DIRTY_JOB;
 	if (self.job.is_running()) return;

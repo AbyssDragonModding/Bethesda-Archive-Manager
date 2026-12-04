@@ -264,6 +264,7 @@ fn int monitor_main_body(void* arg) @private
 // ---------------------------------------------------------------- process CPU time
 
 module bam::core::threading @feat(WIN32);
+import std::thread;
 
 struct Win32FileTime @private
 {
@@ -276,6 +277,52 @@ extern fn void* get_current_thread() @cname("GetCurrentThread") @private;
 extern fn CInt set_thread_priority(void* thread, CInt priority) @cname("SetThreadPriority") @private;
 
 const CInt THREAD_PRIORITY_BELOW_NORMAL @private = -1;
+
+extern fn void* create_waitable_timer_ex(void* attributes, void* name, uint flags, uint access) @cname("CreateWaitableTimerExW") @private;
+extern fn CInt set_waitable_timer(void* timer, long* due, CInt period, void* completion, void* arg, CInt resume) @cname("SetWaitableTimer") @private;
+extern fn uint wait_for_single_object(void* handle, uint milliseconds) @cname("WaitForSingleObject") @private;
+extern fn uint msg_wait_for_multiple_objects_ex(uint count, void** handles, uint milliseconds, uint wake_mask, uint flags) @cname("MsgWaitForMultipleObjectsEx") @private;
+
+const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION @private = 0x2;
+const uint TIMER_ALL_ACCESS @private = 0x1F0003;
+const uint INFINITE @private = 0xFFFFFFFF;
+const uint QS_INPUT @private = 0x0407;          // mouse, keys, raw input
+const uint MWMO_INPUTAVAILABLE @private = 0x4;  // input already queued counts too
+
+void* precise_timer @private;
+bool precise_timer_tried @private;
+
+<*
+ Sleeps for `seconds` to within a fraction of a millisecond: Sleep() rounds
+ up to the system tick (15.6 ms by default), too coarse to pace frames.
+ Uses a high-resolution waitable timer (Windows 10 1803+), else Sleep().
+ With `wake_on_input`, mouse or keyboard input for the windows of this
+ thread ends the sleep early, so pacing never delays a reaction to the user.
+ One timer, made on first use: call it from one thread only (the UI thread).
+*>
+fn void sleep_precise(double seconds, bool wake_on_input = false)
+{
+	if (seconds <= 0) return;
+	if (!precise_timer_tried)
+	{
+		precise_timer_tried = true;
+		precise_timer = create_waitable_timer_ex(null, null, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+	}
+	long due = -(long)(seconds * 1e7);   // relative, in 100 ns units
+	if (precise_timer && due < 0 && set_waitable_timer(precise_timer, &due, 0, null, null, 0))
+	{
+		if (wake_on_input)
+		{
+			(void)msg_wait_for_multiple_objects_ex(1, &precise_timer, INFINITE, QS_INPUT, MWMO_INPUTAVAILABLE);
+		}
+		else
+		{
+			(void)wait_for_single_object(precise_timer, INFINITE);
+		}
+		return;
+	}
+	(void)thread::sleep_ms((long)(seconds * 1000) + 1);
+}
 
 <* Background work yields to the UI thread when the cores are all busy. *>
 fn void lower_thread_priority() => (void)set_thread_priority(get_current_thread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -291,9 +338,14 @@ fn ulong process_cpu_ns()
 }
 
 module bam::core::threading @feat(!WIN32);
-import libc;
+import libc, std::thread, std::time;
 
 fn void lower_thread_priority() {}
+
+fn void sleep_precise(double seconds, bool wake_on_input = false)
+{
+	if (seconds > 0) (void)thread::sleep_ns((NanoDuration)(long)(seconds * 1e9));
+}
 
 fn ulong process_cpu_ns()
 {

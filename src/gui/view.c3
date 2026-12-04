@@ -51,11 +51,66 @@ struct View
 Model model;
 View view;
 
-<* The single entry point of every change: update the model, then the view. *>
+<*
+ The single entry point of every change: the model is updated at once, and
+ the view follows once per frame (on_frame, before Raven lays the frame out),
+ so a burst of messages within one frame costs one render, not one each.
+ Input stays as quick as before: what it changes is drawn in the frame that
+ handles it. Code that needs the widgets up to date right after a dispatch
+ (the tree rebuilt before reading it) calls view.render(&model) itself.
+*>
 fn void dispatch(Msg msg)
 {
 	if (view.rendering) return; // widgets being synced fire their own events
+	ui_stats.dispatches++;
 	model.update(msg);
+}
+
+// ---------------------------------------------------------------- frame pacing
+//
+// While the user works the window (input in the last ACTIVE_SECONDS), and
+// while a job runs (its progress follows the workers live), frames come as
+// fast as vsync lets them: the refresh rate of the display. The rest of the
+// time, what moves on its own (toasts, animations) is drawn
+// at most UNATTENDED_FPS times a second. A window where nothing changes draws
+// nothing either way: wait_frame sleeps until there is something to do.
+
+const double ACTIVE_SECONDS = 0.5;
+const double UNATTENDED_FPS = 30.0;
+const double UNATTENDED_FRAME = 1.0 / UNATTENDED_FPS;
+double frame_started = -1;     // when Raven began the current frame (raven::get_time)
+double last_input = -1e9;      // when the user last moved, clicked, scrolled or typed
+float last_pointer_x = -1e6;   // where the last mouse move put the pointer
+float last_pointer_y = -1e6;
+
+<* Sees every input event of the main window first; only notes the time. *>
+fn CInt on_window_input(Id window, Event* event, void* user_data)
+{
+	EventType t = event.type;
+	bool user = t == EventType.MOUSE_DOWN || t == EventType.MOUSE_UP || t == EventType.MOUSE_WHEEL
+		|| t == EventType.KEY_DOWN || t == EventType.KEY_UP || t == EventType.TEXT;
+	if (t == EventType.MOUSE_MOVE)
+	{
+		// Raven sends moves of its own when what lies under a still pointer
+		// changes (a running job reshapes the status bar): only a real one counts
+		user = event.x != last_pointer_x || event.y != last_pointer_y;
+		last_pointer_x = event.x;
+		last_pointer_y = event.y;
+	}
+	if (user) last_input = raven::get_time();
+	return raven::FALSE;
+}
+
+fn bool user_active() => raven::get_time() - last_input < ACTIVE_SECONDS;
+
+<* Frames at the display rate: the user is at work, or a job reports its progress. *>
+fn bool full_rate() => user_active() || (model.job && model.job.is_running());
+
+<* Once per frame, before the layout: shows what the messages of the frame changed. *>
+fn void on_frame(double delta_seconds, void* user_data)
+{
+	frame_started = raven::get_time();
+	if (model.job) dispatch({ .kind = JOB_PROGRESS });   // live progress, and the end seen at once
 	view.render(&model);
 }
 
@@ -245,6 +300,7 @@ fn void View.render(&self, Model* m)
 	int dirty = m.dirty;
 	m.dirty = 0;
 	if (!dirty) return;
+	ui_stats.renders++;
 	self.rendering = true;
 	defer self.rendering = false;
 	@pool()
@@ -370,6 +426,7 @@ fn void View.render_status(&self, Model* m)
 	if (running)
 	{
 		self.progress.set_value(m.job.fraction());
+		ui_stats.progress++;
 		bool textures = m.job.kind == BUILD && m.job.phase.load() == (int)BuildPhase.TEXTURES;
 		self.status_message.set_text(string::tformat_zstr("%s %s / %s files · %s",
 			m.job.kind == EXTRACT ? "Extracting" : textures ? "Processing textures" : "Building",
@@ -378,6 +435,80 @@ fn void View.render_status(&self, Model* m)
 }
 
 alias ThreadPoolHandle = TaskPool*;
+
+// ---------------------------------------------------------------- UI rate counters
+
+<*
+ With BAM_UI_STATS set to a file path, writes once a second how many frames
+ Raven drew, how many renders touched widgets, how many messages were
+ dispatched and how many times the main loop woke up. Off otherwise.
+*>
+struct UiStats
+{
+	File out;
+	bool on;
+	double since;
+	ulong first_frame;
+	int dispatches;
+	int renders;
+	int loops;
+	int active_loops;
+	int progress;       // updates of the progress bar and counts
+}
+
+UiStats ui_stats;
+
+fn void ui_stats_open() @private
+{
+	@pool()
+	{
+		String? p = env::tget_var("BAM_UI_STATS");
+		if (catch p) return;
+		if (!p.len) return;
+		File? f = file::open(p, "a");
+		if (catch f) return;
+		ui_stats.out = f;
+		ui_stats.on = true;
+		ui_stats.since = raven::get_time();
+		ui_stats.first_frame = ui_frame_index();
+	};
+}
+
+fn ulong ui_frame_index() @private
+{
+	FrameStats fs;
+	view.window.get_frame_stats(&fs);
+	return fs.frame_index;
+}
+
+fn void ui_stats_tick() @private
+{
+	if (!ui_stats.on) return;
+	ui_stats.loops++;
+	if (user_active()) ui_stats.active_loops++;
+	double now = raven::get_time();
+	double span = now - ui_stats.since;
+	if (span < 1.0) return;
+	ulong frame = ui_frame_index();
+	bool running = model.job && model.job.is_running();
+	(void)io::fprintfn(&ui_stats.out, "t=%.1f span=%.2fs frames=%d renders=%d dispatches=%d loops=%d active=%d progress=%d job=%s",
+		now, span, frame - ui_stats.first_frame, ui_stats.renders, ui_stats.dispatches, ui_stats.loops, ui_stats.active_loops, ui_stats.progress, running ? "running" : "-");
+	(void)ui_stats.out.flush();
+	ui_stats.since = now;
+	ui_stats.first_frame = frame;
+	ui_stats.renders = 0;
+	ui_stats.dispatches = 0;
+	ui_stats.loops = 0;
+	ui_stats.active_loops = 0;
+	ui_stats.progress = 0;
+}
+
+fn void ui_stats_close() @private
+{
+	if (!ui_stats.on) return;
+	(void)ui_stats.out.close();
+	ui_stats.on = false;
+}
 
 // ---------------------------------------------------------------- run
 
@@ -419,7 +550,29 @@ fn int run(String[] args)
 	}
 	if (args.len >= 2) dispatch({ .kind = DROP_FILES, .index = -1, .paths = args[1..] });
 
-	while (raven::wait_frame(-1.0)) {}
+	raven::set_frame_callback(&on_frame, null);
+	ui_stats_open();
+	view.window.set_event_hook(&on_window_input, null);
+	// Unattended, the frames keep to a grid of 1 / UNATTENDED_FPS from when they
+	// start (on_frame), so the vsync wait inside a frame does not stretch it.
+	// The wait between them ends at once on input: the user never waits for it.
+	double next_due = 0;
+	while (true)
+	{
+		double now = raven::get_time();
+		if (now < next_due && !full_rate()) threading::sleep_precise(next_due - now, true);
+		frame_started = -1;
+		if (!raven::wait_frame(-1.0)) break;
+		double started = frame_started >= 0 ? frame_started : raven::get_time();
+		// back on the grid after a busy frame; a new grid after an idle wait
+		next_due = started >= next_due + UNATTENDED_FRAME ? started + UNATTENDED_FRAME : next_due + UNATTENDED_FRAME;
+		view.render(&model);   // anything the frame callback did not see (cheap when clean)
+		// a running job asks for the next frame itself: its counters move
+		// without any event, and the frame is where they are read
+		if (model.job && model.job.is_running()) view.progress.invalidate();
+		ui_stats_tick();
+	}
+	ui_stats_close();
 	if (model.job)
 	{
 		model.job.cancel();
