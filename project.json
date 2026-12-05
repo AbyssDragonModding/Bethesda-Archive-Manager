@@ -69,6 +69,11 @@
     },
   },
   // Global settings.
+  // Windows runtime: always the redistributable one (VCRUNTIME140.dll + the Universal CRT).
+  // c3c defaults to "dynamic-debug" whenever debug info is on (every -O level here), and
+  // where full Visual Studio is installed (the GitHub runner) that links VCRUNTIME140D.dll
+  // and ucrtbased.dll, which only exist on PCs with Visual Studio: the app won't start.
+  "wincrt": "dynamic",
   // CPU name, used for optimizations in the LLVM backend.
   "cpu": "generic",
   // Optimization: "O0", "O1", "O2", "O3", "O4", "O5", "Os", "Oz".

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-05
+
+### Fixed
+
+- **v1.1.1 did not start on most PCs** ("VCRUNTIME140D.dll was not found" or "ucrtbased.dll was not found"). The release was linked against Visual Studio's debug runtime, which only exists where Visual Studio is installed. BAM now always uses the normal Visual C++ runtime, and the release workflow refuses to publish a build that needs the debug one.
+
 ## [1.1.1] - 2026-12-04
 
 ### Added

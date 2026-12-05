@@ -61,6 +61,17 @@ jobs:
           Copy-Item "build\release\$env:APP.exe", "build\release\raven.dll", README.md, LICENSE $dir
           Copy-Item lib\raven.c3l\LICENSE "$dir\LICENSE-raven"
 
+          # The runner has Visual Studio, so an exe linked to the debug runtime still starts
+          # here (and passes the smoke test) but not on players' PCs. Refuse to ship one.
+          foreach ($bin in "$dir\$env:APP.exe", "$dir\raven.dll") {
+            $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($bin))
+            foreach ($debugDll in 'VCRUNTIME140D.dll', 'ucrtbased.dll', 'MSVCP140D.dll') {
+              if ($text.IndexOf($debugDll, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "$bin links the debug runtime ($debugDll): it would not start without Visual Studio"
+              }
+            }
+          }
+
           # Smoke test from the packaged folder: the exe can't even start without
           # raven.dll beside it, so this also proves the DLL made it into the zip.
           # It's a GUI-subsystem exe, so wait for it explicitly to get its exit code.
