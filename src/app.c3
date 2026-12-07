@@ -7,6 +7,9 @@
    bam --extract <archive>... <out-dir> [--workers]  extract everything (in worker processes)
    bam --build <folder> <out-file> <TARGET>    pack a folder (TARGET: SKYRIM_SE, FO4_GENERAL, ...)
    bam --games                                 print the detected games
+   bam --export-model <file.nif> <out-dir> <obj|fbx>
+   bam --export-model <archive> <part of a path> <out-dir> <obj|fbx>
+                                               write models as OBJ or FBX with their textures (PNG)
    bam --convert-texture <in> <out> <GAME> [--downscale 50|25|12.5] [--as <path>]
                                                run one .dds through the texture processing
    bam --worker-extract <out> <list>           (internal: worker process)
@@ -14,7 +17,7 @@
 module bam;
 import std::io, std::time, std::thread, std::collections::list;
 import bam::formats, bam::core::jobs, bam::core::threading, bam::core::detection, bam::core::project;
-import bam::diagnostics, bam::gui, bam::platform, bam::textures;
+import bam::diagnostics, bam::gui, bam::platform, bam::textures, bam::meshes;
 import std::io::file, std::time::clock;
 import bam::formats::dds;
 
@@ -184,6 +187,70 @@ fn int run_cli(String[] args) @private
 					io::printfn("%s: skipped, %s", args[2], r.reason);
 			}
 			return 0;
+		case "--export-model":
+			// --export-model <file.nif> <out-dir> <obj|fbx>
+			// --export-model <archive> <part of a path> <out-dir> <obj|fbx>: every .nif whose path holds it
+			if (args.len < 5) break;
+			ModelFormat format = args[^1].to_lower_tcopy() == "fbx" ? FBX : OBJ;
+			String out_dir = args[^2];
+			ExportNames names;
+			names.init(mem);
+			defer names.free();
+			if (args[2].to_lower_tcopy().ends_with(".nif"))
+			{
+				char[]? nif = file::load(mem, args[2]);
+				if (catch err = nif) return report(err, args[2]);
+				defer free(nif.ptr);
+				// the Data folder: what comes before "meshes\"
+				String lower = args[2].to_lower_tcopy();
+				char[] c = (char[])lower;
+				foreach (&ch : c) if (*ch == '/') *ch = '\\';
+				sz? at = lower.rindex_of("\\meshes\\");
+				String data_dir = "";
+				if (try at) data_dir = args[2][:at];
+				uint? found = meshes::export_file(nif, meshes::export_name(args[2]), data_dir, null, out_dir, format, &names);
+				if (catch err = found) return report(err, args[2]);
+				io::printfn("%s: %d textures", args[2], found);
+				return 0;
+			}
+			if (args.len < 6) break;
+			Archive*? a = formats::open(args[2]);
+			if (catch err = a) return report(err, args[2]);
+			defer a.close();
+			String data_dir = args[2];
+			for (sz i = data_dir.len; i > 0; i--)
+			{
+				if (data_dir[i - 1] != '\\' && data_dir[i - 1] != '/') continue;
+				data_dir = data_dir[:i - 1];
+				break;
+			}
+			String want = args[3].to_lower_tcopy();
+			int done;
+			int failed;
+			foreach (i, &e : a.entries)
+			{
+				String lower = e.path.to_lower_tcopy();
+				if (!lower.ends_with(".nif") || !lower.contains(want)) continue;
+				@pool()
+				{
+					char[]? nif = a.read(tmem, i);
+					uint? found;
+					if (try nif) found = meshes::export_file(nif, meshes::export_name(e.path), data_dir, a, out_dir, format, &names);
+					if (catch err = nif) found = err~;
+					if (catch err = found)
+					{
+						io::printfn("%s: failed, %s", e.path, meshes::describe(err));
+						failed++;
+					}
+					else
+					{
+						io::printfn("%s: %d textures", e.path, found);
+						done++;
+					}
+				};
+			}
+			io::printfn("%d exported, %d failed, %d textures written", done, failed, names.written);
+			return failed ? 1 : 0;
 		case "--decode-texture":
 			// (tests) the first level of a .dds as raw RGBA8, to compare with other decoders
 			if (args.len < 4) break;

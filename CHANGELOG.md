@@ -5,6 +5,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+### Added
+
+**Updates and the app**
+
+- **Launcher with automatic updates.** Start BAM with `Bethesda-Archive-Manager-Launcher.exe` and it checks GitHub for a newer release, then downloads, checks and installs it by itself, showing its progress. The download must match the checksum GitHub publishes, and the old version is put back if anything fails. Offline, or when GitHub can't be reached, it simply starts the version you have. Hold **Shift** while starting it to turn the check off.
+- **App icon** for both exes, in Explorer, on the taskbar and in the title bar.
+
+**Browsing archives**
+
+- **Open every subfolder at once.** Alt + double click a folder to open it and all the folders inside it (again to close them all), or select it and press `*` on the numeric keypad.
+- **Texture tags in archives.** The coloured texture-type tags of projects (Diffuse, Normal, Specular …) now show in opened archives too, worked out from each texture's name.
+- **Better file filter.** It takes `*`, `?` and `|` like the archive filter, several words must all match, and `tag:` (or `#`) finds textures by type: `tag:normal`, `tag:spec*`, `armor tag:normal`.
+
+**Model previews**
+
+- **3D model previews.** Click a `.nif` file to see the model in the panel on the right, lit and textured, and drag to turn it. Models of every game from Morrowind to Starfield are read. Textures are found the way the game finds them: loose in the Data folder first, then in its archives. Starfield's shapes come from their `.mesh` files and their textures from the game's material database. A few Oblivion models (mostly particle effects) show only the parts that could be read, and their tooltip says so.
+- **Large preview.** Double click a preview to open it in a big window of its own. Turn a model any way with the left button, move it with the right or middle button, and zoom on the point under the pointer with the wheel. **R** or a double click goes back to the first view. **Esc**, the **✕** or a click outside the window closes it.
+- **View cube.** In the large preview, a small cube in the corner turns with the model. Click a face to look from the front, back, sides, top or bottom, or an edge or corner to look from in between.
+- **Preview All.** Select several models (or a folder), right-click › **Preview All**, and they open together in the large preview as one model, each where it sits in the game: a set of armour pieces, say, or a weapon with its mods.
+- **See-through, cut-out and glowing parts.** Glass, hair, leaves and fences are cut out or blended as in the game, by the settings in the model, in Fallout 4's and Fallout 76's material files (`.bgsm`, `.bgem`) and in Starfield's materials. Fire, magic and other effects are drawn unlit in their colour, fading towards their edges.
+- **Vertex colours.** Models are tinted by the colours painted on their vertices (the shading baked into rocks, trees and buildings), following each game's rules. Starfield models use them where their material says to: as a tint, as the opacity of a see-through part, or blended into an effect's colour and opacity.
+- **Every texture map in the large preview.** Models show the maps their game uses, read from the model and its material files the way the game reads them:
+  - **Morrowind and Oblivion:** dark, detail, decal, gloss and glow textures, Oblivion's `_g` glow maps, and the shine in the `_n` normal map's alpha.
+  - **Fallout 3 and New Vegas:** glow, parallax and environment maps with their masks.
+  - **Skyrim and Skyrim Special Edition:** specular colour and strength, glow, parallax, environment maps with their masks, model-space normals (`_msn`), back lighting (`_b`), rim and soft lighting, skin and hair tints, and the tint and detail masks of faces.
+  - **Fallout 4:** smooth-spec (`_s`), glow, environment maps with their masks, greyscale to palette (`_grad`), back lighting and subsurface, from the `.bgsm` files.
+  - **Fallout 76:** physically based lighting with its reflectance (`_r`) and lighting (`_l`) maps.
+  - **Starfield:** roughness, metalness, opacity, ambient occlusion, height and emissive maps.
+
+  Reflections use the model's cube map, the game's default one, or a plain studio. Not drawn yet: Starfield's extra material layers, translucency, Skyrim's multilayer parallax, Fallout 4's wrinkle maps and Morrowind's bump maps.
+- **Transparency in texture previews.** See-through pixels show over a checkerboard. In the large preview, the **Alpha** button (or **A**) shows the alpha, hides it (handy when it's a gloss or specular mask) or shows it on its own in grey.
+- **Previews in projects.** A project's models and textures preview like an archive's. A model's textures and materials come first from the project's own files, by the paths they'll have in the archive (wherever they sit on disk, and as renamed in the project), then from the mod's folder, then from the game the project builds for, so a mod's meshes show what the built archive will show. Exporting and **Preview All** find them the same way.
+
+**Getting models out**
+
+- **Export models as OBJ or FBX.** Right-click `.nif` files (or a folder) › **Export as OBJ…** or **Export as FBX…** writes each model with its textures as PNG files, connected to its materials (colour, normal map, and the alpha of see-through parts), ready for Blender and other 3D programs. Each part becomes its own object, with its vertex colours. FBX files import at the model's real size; OBJ files keep the game's units. Works for every game from Morrowind to Starfield, from archives and projects, and from the command line with `--export-model`.
+- **Extract a model with what it uses.** With **Include textures and materials of models** on (under **Extracting**), **Extract Selected** also brings out the selected models' textures, their material files and the textures those name, and Starfield's `.mesh` files, keeping their folders so the result works as a mod.
+
+### Fixed
+
+- **Starfield models opened by double click now load in NifSkope.** Their shapes live in separate `.mesh` files, which are now copied out with the model so NifSkope finds them.
+- **Long archive names ran under the filter box.** The name now has its own row above the filter box, and a name still too long is shortened in the middle, with the full name in its tooltip.
+
 ## [1.1.2] - 2026-12-05
 
 ### Fixed
@@ -49,7 +94,9 @@ First release.
 - Create archives for any supported game, with projects to rebuild them in one click and optional texture optimisation while building.
 - New-folder keyboard shortcut in projects.
 
-[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.2...v1.2.0
+[1.1.2]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/1.0.0...v1.1.0
 [1.0.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/releases/tag/1.0.0

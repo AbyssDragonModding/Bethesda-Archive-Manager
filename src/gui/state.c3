@@ -12,7 +12,7 @@ module bam::gui;
 import std::io, std::io::file, std::io::path, std::collections::list, std::os::env, std::math, std::time::clock;
 import raven;
 import bam::formats, bam::formats::dds, bam::core::detection, bam::core::project, bam::core::jobs;
-import bam::core::threading, bam::core::lru, bam::core::filetree, bam::diagnostics, bam::textures;
+import bam::core::threading, bam::core::lru, bam::core::filetree, bam::diagnostics, bam::textures, bam::core::pattern, bam::meshes;
 
 const int DIRTY_GAMES = 1;
 const int DIRTY_TREE = 2;        // the items of the tree are rebuilt
@@ -53,6 +53,8 @@ enum MsgKind : char
 	NEW_FOLDER,         // index: the folder node it goes in (0: the root); text: its name
 	FILTER,
 	EXTRACT_SELECTED,
+	CONVERT_MODELS,     // value: a ModelFormat (the selected models to OBJ / FBX)
+	PREVIEW_MODELS,     // the selected models, together in the large preview
 	EXTRACT_ALL,
 	CANCEL_JOB,
 	TICK,
@@ -71,6 +73,7 @@ enum MsgKind : char
 	SET_EMBED,
 	SET_ALIGN,
 	SET_PROCESSES,
+	SET_RELATED,
 	TOGGLE_THEME,
 	SHOW_LOGS,
 	DROP_FILES,
@@ -126,6 +129,7 @@ struct Model
 	bool theme_override;
 	int tick;
 	bool use_processes;
+	bool extract_related;         // Extract Selected brings the files of the models along
 	DString message;
 	String exe_path;
 	TextureSettings tex;          // the texture dialog's last settings
@@ -141,7 +145,7 @@ fn bool archive_in_use(Archive* a)
 {
 	foreach (b : busy_archives) if (a == b) return true;
 	foreach (b : model.open) if (a == b) return true;
-	return preview_pinned(a);
+	return preview_pinned(a) || convert_pinned(a);
 }
 
 fn void evict_archive(Archive* a)
@@ -186,6 +190,7 @@ fn void Model.init(&self, String exe)
 	deferred_close.init(mem);
 	self.focus = -1;
 	self.exe_path = exe;
+	self.extract_related = true;
 	self.dark = detection::system_prefers_dark() ?? true;
 	self.games = detection::detect_all(mem);
 	foreach (i, &g : self.games)
@@ -271,6 +276,33 @@ fn Item item_of(void* context, sz i) @private
 	return { f.path, f.size, f.size, f.included };
 }
 
+<*
+ The names a "tag:" word of the file filter is matched against (temp memory):
+ the texture type's key and label, and each part of a label like
+ "Height / Parallax". A texture whose name doesn't tell (the grey "Diffuse?")
+ is "diffuse" too. None for a file that is no texture.
+*>
+fn String[] Model.tag_names(&self, sz i)
+{
+	TexTag tag;
+	bool tagged;
+	if (!self.texture_tag(i, &tag, &tagged)) return {};
+	List{String} names;
+	names.init(tmem);
+	names.push(tag.key());
+	if (tag == AUTO)
+	{
+		names.push("diffuse");
+	}
+	else
+	{
+		String label = tag.label();
+		names.push(label);
+		if (label.contains(" / ")) names.push_all(label.tsplit(" / "));
+	}
+	return names.array_view();
+}
+
 <* Rebuilds the tree from the archive / project and the filter. *>
 fn void Model.rebuild_tree(&self)
 {
@@ -282,8 +314,12 @@ fn void Model.rebuild_tree(&self)
 		if (self.filtered)
 		{
 			keep = mem::talloc_array(bool, n);
-			String needle = self.filter.to_lower_tcopy();
-			for (sz i = 0; i < n; i++) keep[i] = self.item_path(i).to_lower_tcopy().contains(needle);
+			// the texture types are only worked out when the filter asks for them
+			bool tags = pattern::has_tag_words(self.filter);
+			for (sz i = 0; i < n; i++)
+			{
+				keep[i] = pattern::matches_file(self.filter, self.item_path(i), tags ? self.tag_names(i) : {});
+			}
 		}
 		// the empty folders made in a project show unless a filter is on
 		String[] made = self.mode == PROJECT && !self.filtered ? self.project.folders.array_view() : {};
@@ -416,6 +452,10 @@ fn void Model.update(&self, Msg msg)
 			{
 				self.preview(self.tree.node((int)msg.index).entry);
 			}
+		case CONVERT_MODELS:
+			self.convert_models(msg.value == 1 ? FBX : OBJ);
+		case PREVIEW_MODELS:
+			self.preview_models();
 		case TOGGLE_INCLUDE:
 			self.toggle_include();
 		case SET_TAG:
@@ -498,6 +538,8 @@ fn void Model.update(&self, Msg msg)
 			self.project.dirty = true;
 		case SET_PROCESSES:
 			self.use_processes = msg.value != 0;
+		case SET_RELATED:
+			self.extract_related = msg.value != 0;
 		case TOGGLE_THEME:
 			self.dark = !self.dark;
 			self.theme_override = true;
@@ -693,7 +735,18 @@ fn bool Model.selected_tag(&self, TexTag* tag, bool* mixed)
 *>
 fn bool Model.texture_tag(&self, sz entry, TexTag* tag, bool* tagged)
 {
-	if (entry < 0 || entry >= self.project.files.len()) return false;
+	if (entry < 0) return false;
+	if (self.mode == ARCHIVE)
+	{
+		// an archive's files can't be tagged by hand: what their names say
+		if (entry >= self.item_count()) return false;
+		String path = self.entry(entry).path;
+		if (!is_texture_path(path)) return false;
+		*tagged = false;
+		*tag = textures::tag_from_name(path);
+		return true;
+	}
+	if (entry >= self.project.files.len()) return false;
 	StagedFile* f = self.project.files.get_ref(entry);
 	if (!is_texture_path(f.path)) return false;
 	*tagged = f.tag != AUTO;
@@ -868,12 +921,20 @@ fn void Model.preview(&self, sz index)
 			ExtractItem r = self.ref(index);
 			String file = r.archive.entries[r.index].path;
 			String dir = formats::path_join(tmem, temp_dir(), "bam_preview");
-			if (catch err = r.archive.extract(r.index, dir))
+			String? starfield = meshes::extract_for_nifskope(r.archive, r.index, dir);
+			if (try starfield)
 			{
-				self.fail(err, file);
-				return;
+				target = starfield;
 			}
-			target = formats::path_join(tmem, dir, file);
+			else
+			{
+				if (catch err = r.archive.extract(r.index, dir))
+				{
+					self.fail(err, file);
+					return;
+				}
+				target = formats::path_join(tmem, dir, file);
+			}
 		}
 		raven::action_fire(string::tformat_zstr("open:%s", target), raven::INVALID_ID);
 		self.set_message("Opened %s", self.mode == PROJECT ? target : string::tformat("a temporary copy of %s", self.item_path(index)));
@@ -919,7 +980,9 @@ fn void Model.extract(&self, bool all)
 	items.init(mem, indices.len());
 	defer items.free();
 	foreach (i : indices) items.push(self.ref(i));
-	self.start_job(jobs::start_extract(items.array_view(), out, self.use_processes, self.exe_path), out);
+	// Extract Selected: the files the selected models need come along (textures, materials, Starfield's .mesh files)
+	bool related = !all && self.extract_related;
+	self.start_job(jobs::start_extract(items.array_view(), out, self.use_processes, self.exe_path, related, self.open.array_view()), out);
 	busy_archives.clear();
 	busy_archives.push_all(self.open.array_view());
 	self.set_message("Extracting %d files to %s…", indices.len(), out);
@@ -1049,6 +1112,16 @@ fn void Model.poll_job(&self)
 			else
 			{
 				show_toast(string::tformat("%d files extracted", job.done.load()), true);
+				int added = job.related_added.load();
+				int missing = job.related_missing.load();
+				if (added || missing)
+				{
+					String not_found = missing
+						? string::tformat("; %d not found, e.g. %s (see the log)", missing, job.missing_example)
+						: "";
+					self.set_message("Extracted %d files (%s) in %.1fs → %s, with %d textures and other files the models need%s",
+						job.done.load(), human_size(job.bytes.load()), job.seconds, self.job_target, added, not_found);
+				}
 			}
 		case CANCELLED:
 			self.set_message("Cancelled after %d of %d files.", job.done.load(), job.total.load());

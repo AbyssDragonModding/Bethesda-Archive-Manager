@@ -38,6 +38,37 @@ fn bool Image.has_alpha(&self)
 	return false;
 }
 
+<* How a preview shows a texture's alpha channel. *>
+enum AlphaView : char
+{
+	BLEND,    // the colour over a checkerboard, as transparent as its alpha
+	COLOUR,   // the colour alone, opaque (alpha is often a gloss or specular mask)
+	ALPHA,    // the alpha alone, as grey (white: opaque)
+}
+
+const char CHECKER_LIGHT = 0xB4;
+const char CHECKER_DARK = 0x8C;
+
+<*
+ Writes the opaque pixel a preview shows for the straight-alpha pixel `s` at
+ (x, y) into `d`. `cell`: the size of the checkerboard's squares, in pixels.
+*>
+fn void view_pixel(char* s, char* d, uint x, uint y, AlphaView view, uint cell)
+{
+	switch (view)
+	{
+		case COLOUR:
+			d[0] = s[0]; d[1] = s[1]; d[2] = s[2];
+		case ALPHA:
+			d[0] = s[3]; d[1] = s[3]; d[2] = s[3];
+		case BLEND:
+			uint a = s[3];
+			uint bg = ((x / cell + y / cell) & 1) ? CHECKER_DARK : CHECKER_LIGHT;
+			for (int c = 0; c < 3; c++) d[c] = (char)(((uint)s[c] * a + bg * (255 - a) + 127) / 255);
+	}
+	d[3] = 255;
+}
+
 <* The format without its sRGB flag (BC7_UNORM_SRGB → BC7_UNORM). *>
 fn char base_format(char dxgi)
 {
@@ -292,4 +323,23 @@ fn void encode(Image* img, char dxgi, List{char}* out)
 			out.push_all(packed[:bb]);
 		}
 	}
+}
+
+<*
+ Decodes one mip level of a whole .dds file for looking at: the smallest level
+ whose longer side is still at least `size` (or the smallest there is, when
+ even the first is smaller). A 4K texture with mipmaps decodes a 512 × 512
+ level for size 512, not the 4K one.
+*>
+fn Image? decode_for_view(char[] bytes, uint size, Allocator allocator)
+{
+	DdsInfo info = dds::parse(bytes)!;
+	uint level = 0;
+	while (level + 1 < info.mips && math::max(info.width >> (level + 1), info.height >> (level + 1)) >= size) level++;
+	ulong offset = info.header_size;
+	for (uint m = 0; m < level; m++) offset += dds::mip_size(info.dxgi, info.width, info.height, m);
+	uint w = math::max(1u, info.width >> level);
+	uint h = math::max(1u, info.height >> level);
+	if (offset > bytes.len) return TRUNCATED_TEXTURE~;
+	return decode(info.dxgi, bytes[(sz)offset..], w, h, allocator);
 }

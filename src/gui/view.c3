@@ -24,7 +24,12 @@ struct View
 	Checkbox opt_embed;
 	Checkbox opt_align;
 	Checkbox opt_processes;
+	Checkbox opt_related;
 	Label view_title;
+	Widget title_box;
+	char[256] title_buf;    // the full title; view_title shows it shortened when it doesn't fit
+	sz title_len;
+	float title_fitted;     // width of title_box the title was fitted to (-1: fit again)
 	Label view_info;
 	Label codec_label;
 	TextInput project_name;
@@ -121,6 +126,7 @@ fn void on_frame(double delta_seconds, void* user_data)
 	if (model.job) dispatch({ .kind = JOB_PROGRESS });   // live progress, and the end seen at once
 	ui_phase_enter(PHASE_RENDER);
 	view.render(&model);
+	view.fit_title();
 	ui_phase_leave(outer);
 	if (ui_stats.on) ui_stats.max_render = math::max(ui_stats.max_render, raven::get_time() - frame_started);
 }
@@ -171,8 +177,9 @@ fn void on_action(Id sender, ZString action, void* user_data)
 		case "build.embed": dispatch({ .kind = SET_EMBED, .value = view.opt_embed.is_checked() ? 1 : 0 });
 		case "build.align": dispatch({ .kind = SET_ALIGN, .value = view.opt_align.is_checked() ? 1 : 0 });
 		case "extract.safe_mode": dispatch({ .kind = SET_PROCESSES, .value = view.opt_processes.is_checked() ? 1 : 0 });
+		case "extract.related": dispatch({ .kind = SET_RELATED, .value = view.opt_related.is_checked() ? 1 : 0 });
 		default:
-			if (on_game_action(sender, a) || on_error_action(sender, a) || on_texture_action(sender, a) || on_rename_action(sender, a)) break;
+			if (on_game_action(sender, a) || on_error_action(sender, a) || on_texture_action(sender, a) || on_rename_action(sender, a) || on_big_preview_action(sender, a)) break;
 			diagnostics::log_info(string::tformat("ui: unhandled action %s", a));
 	}
 }
@@ -269,8 +276,12 @@ fn void? View.build(&self)
 	self.opt_embed = find(content, "opt_embed", Checkbox);
 	self.opt_align = find(content, "opt_align", Checkbox);
 	self.opt_processes = find(content, "opt_processes", Checkbox);
+	self.opt_related = find(content, "opt_related", Checkbox);
 	self.view_title = find(content, "view_title", Label);
 	self.view_info = find(content, "view_info", Label);
+	self.title_box = find(content, "title_box", Widget);
+	self.title_box.set_clipping(true);
+	self.title_fitted = -1;
 	self.codec_label = find(content, "codec_label", Label);
 	self.project_name = find(content, "project_name", TextInput);
 	self.project_source = find(content, "project_source", Label);
@@ -345,26 +356,26 @@ fn void View.render_header(&self, Model* m)
 	switch (m.mode)
 	{
 		case EMPTY:
-			self.view_title.set_text("No archive open");
+			self.set_title("No archive open");
 			self.view_info.set_text("Pick an archive on the left, open one, or drop one on the window.");
 		case ARCHIVE:
 			String matches = m.filtered ? string::tformat(" · %s match", thousands(m.tree.node(0).files)) : "";
 			if (m.open.len() == 1)
 			{
 				Archive* a = m.open[0];
-				self.view_title.set_text(path_name(a.file_path).zstr_tcopy());
+				self.set_title(path_name(a.file_path));
 				self.view_info.set_text(string::tformat_zstr("%s · %s files · %s · %s%s",
 					a.version_label(), thousands(a.len()), human_size(a.total_size), a.codec.label(), matches));
 			}
 			else
 			{
-				self.view_title.set_text(string::tformat_zstr("%d archives", m.open.len()));
+				self.set_title(string::tformat("%d archives", m.open.len()));
 				self.view_info.set_text(string::tformat_zstr("%s files · %s · %s … %s%s",
 					thousands(m.item_count()), human_size(m.open_size()),
 					path_name(m.open[0].file_path), path_name(m.open[^1].file_path), matches));
 			}
 		case PROJECT:
-			self.view_title.set_text(string::tformat_zstr("Project: %s", m.project.name));
+			self.set_title(string::tformat("Project: %s", m.project.name));
 			self.view_info.set_text(string::tformat_zstr("%s files · Space leaves a file out or puts it back · %s",
 				thousands(m.project.files.len()), m.project.options.target.label()));
 	}
@@ -372,6 +383,80 @@ fn void View.render_header(&self, Model* m)
 	self.btn_extract_all.set_enabled(archive);
 	self.btn_extract_selected.set_enabled(archive);
 	self.btn_close.set_visibility(archive ? Visibility.VISIBLE : Visibility.COLLAPSED);
+}
+
+<* The title of what is shown; fit_title puts it in view_title, shortened if need be. *>
+fn void View.set_title(&self, String title)
+{
+	sz n = title.len < self.title_buf.len ? title.len : (sz)self.title_buf.len;
+	while (n > 0 && n < title.len && (title[n] & 0xC0) == 0x80) n--;   // whole UTF-8 characters
+	if ((String)self.title_buf[:self.title_len] == title[:n]) return;
+	self.title_buf[:n] = title[:n];
+	self.title_len = n;
+	self.title_fitted = -1;
+}
+
+<*
+ Shows the title in the width title_box has (the filter box and buttons
+ beside it keep theirs): a name that is too long loses characters in the
+ middle, "Very Long Mod Name - Tex….ba2", so its start and its extension
+ stay readable; the full name is then the tooltip. Runs every frame, but
+ only measures when the title or the width changed.
+*>
+fn void View.fit_title(&self) => @pool()
+{
+	float x, y, box_w, h;
+	self.title_box.get_rect(&x, &y, &box_w, &h);
+	if (box_w <= 0 || box_w == self.title_fitted) return;
+	self.title_fitted = box_w;
+	String full = (String)self.title_buf[:self.title_len];
+	float close_w = 0;
+	if (self.btn_close.get_visibility() == Visibility.VISIBLE) self.btn_close.get_desired_size(&close_w, &h);
+	float avail = box_w - close_w - 4;   // the HBox's spacing, and a little air
+	if (text_width(self.view_title, full) <= avail)
+	{
+		self.view_title.set_tooltip("");
+		return;
+	}
+	// keep the extension and a few characters before it at the end
+	sz tail = 0;
+	sz? dot = full.rindex_of_char('.');
+	if (try dot && full.len - dot <= 8) tail = full.len - dot + 3;
+	if (tail >= full.len) tail = 0;
+	String end = full[full.len - tail..];
+	// the longest start that fits beside "…" and the end
+	sz lo = 0;
+	sz hi = full.len - tail;
+	while (lo < hi)
+	{
+		sz mid = (lo + hi + 1) / 2;
+		if (text_width(self.view_title, string::tformat("%s…%s", head_of(full, mid), end)) <= avail)
+		{
+			lo = mid;
+		}
+		else
+		{
+			hi = mid - 1;
+		}
+	}
+	self.view_title.set_text(string::tformat_zstr("%s…%s", head_of(full, lo), end));
+	self.view_title.set_tooltip(full.zstr_tcopy());
+}
+
+<* The first `n` bytes of `s`, cut back to a whole UTF-8 character. *>
+fn String head_of(String s, sz n)
+{
+	while (n > 0 && n < s.len && (s[n] & 0xC0) == 0x80) n--;
+	return s[:n];
+}
+
+<* Sets the label's text and returns the width it asks for. *>
+fn float text_width(Label label, String text)
+{
+	label.set_text(text.zstr_tcopy());
+	float w, h;
+	label.get_desired_size(&w, &h);
+	return w;
 }
 
 fn void View.render_options(&self, Model* m)
@@ -394,6 +479,7 @@ fn void View.render_options(&self, Model* m)
 	self.opt_retain.set_enabled(tes4);
 	self.opt_embed.set_enabled(tes4 && o.target.version() >= 104);
 	self.opt_processes.set_checked(m.use_processes);
+	self.opt_related.set_checked(m.extract_related);
 
 	Project* p = &m.project;
 	// not while it is being typed in: that would move the caret
@@ -812,8 +898,8 @@ fn int check_ui()
 		io::eprintfn("layout failed: %s", err);
 		return 1;
 	}
-	String[*] names = { "tree", "tree_box", "games", "filter", "target", "level", "opt_retain", "opt_embed", "opt_align", "opt_processes",
-		"view_title", "view_info", "codec_label", "project_name", "project_source", "project_stats", "details", "preview",
+	String[*] names = { "tree", "tree_box", "games", "filter", "target", "level", "opt_retain", "opt_embed", "opt_align", "opt_processes", "opt_related",
+		"view_title", "title_box", "view_info", "codec_label", "project_name", "project_source", "project_stats", "details", "preview",
 		"status_game", "status_selection", "status_message", "status_cpu", "progress", "btn_cancel",
 		"btn_extract_selected", "btn_extract_all", "btn_close", "btn_build" };
 	int missing = 0;
@@ -829,7 +915,7 @@ fn int check_ui()
 		};
 	}
 	// every template must parse and hold the widgets the code fills
-	char[][*] templates = { GAME_ENTRY_XML, ARCHIVE_ITEM_XML, NO_GAMES_XML, ERROR_DIALOG_XML, TEXTURE_DIALOG_XML, RENAME_DIALOG_XML };
+	char[][*] templates = { GAME_ENTRY_XML, ARCHIVE_ITEM_XML, NO_GAMES_XML, ERROR_DIALOG_XML, TEXTURE_DIALOG_XML, RENAME_DIALOG_XML, PREVIEW_DIALOG_XML };
 	foreach (i, t : templates)
 	{
 		if (catch load_template(t))
@@ -874,6 +960,15 @@ fn int check_ui()
 		if (ren == raven::INVALID_ID || ren.find(n.zstr_tcopy()) == raven::INVALID_ID)
 		{
 			io::eprintfn("rename_dialog.xml: missing %s", n);
+			missing++;
+		}
+	}
+	Widget big_card = load_template(PREVIEW_DIALOG_XML) ?? (Widget)raven::INVALID_ID;
+	foreach (n : PREVIEW_DIALOG_NAMES)
+	{
+		if (big_card == raven::INVALID_ID || big_card.find(n.zstr_tcopy()) == raven::INVALID_ID)
+		{
+			io::eprintfn("preview_dialog.xml: missing %s", n);
 			missing++;
 		}
 	}

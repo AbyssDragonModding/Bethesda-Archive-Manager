@@ -11,7 +11,7 @@
 module bam::gui;
 import std::io, std::collections::list, std::math;
 import raven;
-import bam::formats, bam::core::detection, bam::core::filetree, bam::core::pattern, bam::diagnostics, bam::platform, bam::textures;
+import bam::formats, bam::core::detection, bam::core::filetree, bam::core::pattern, bam::diagnostics, bam::platform, bam::textures, bam::meshes;
 
 const char[] GAME_ENTRY_XML = $embed("../../resources/ui/game_entry.xml");
 const char[] ARCHIVE_ITEM_XML = $embed("../../resources/ui/archive_item.xml");
@@ -569,7 +569,8 @@ fn void add_item(TreeView view_tree, Model* m, int id)
 	}
 }
 
-// ---------------------------------------------------------------- texture type pills (projects)
+// ---------------------------------------------------------------- texture type pills (projects and archives)
+// In an archive the pills show what the names say (they can't be changed there).
 
 // The tree items only hold a text and an icon: the type of each texture is
 // a pill painted by a layer over the tree, which mouse events pass through.
@@ -599,7 +600,7 @@ fn void render_tags()
 
 fn void paint_tags(Id widget, Painter* p, float width, float height, void* user_data) @private
 {
-	if (model.mode != PROJECT) return;
+	if (model.mode != PROJECT && model.mode != ARCHIVE) return;
 	TreeView t = view.tree;
 	Font font = t.get_font();
 	float probe = width * 0.5f;
@@ -686,24 +687,52 @@ fn void paint_pill(Painter* p, Font font, Id item, float right, float top, float
 
 // ---------------------------------------------------------------- project file menu (right click)
 
-// Two menus, made once: one with the Tags submenu (textures selected), one without.
+// Four menus, made once: with or without the Tags submenu (textures selected),
+// with or without Preview All and Export as OBJ / FBX (models selected).
 struct TreeMenu @private
 {
 	Menu menu;
 	MenuItem[TexTag::len] items;   // of the Tags submenu
 }
 
-TreeMenu[2] tree_menus @private;
+TreeMenu[4] tree_menus @private;
 
-fn TreeMenu* tree_menu(bool tags) @private
+<* Preview All, then Export as OBJ… / Export as FBX…. *>
+fn void add_convert_items(Menu menu) @private
 {
-	TreeMenu* t = &tree_menus[tags ? 1 : 0];
+	MenuItem all = menu.add_item("Preview All");
+	all.set_clicked_callback(&preview_all_menu_clicked, null);
+	menu.add_separator();
+	MenuItem obj = menu.add_item("Export as OBJ…");
+	obj.set_clicked_callback(&convert_menu_clicked, (void*)(uptr)ModelFormat.OBJ.ordinal);
+	MenuItem fbx = menu.add_item("Export as FBX…");
+	fbx.set_clicked_callback(&convert_menu_clicked, (void*)(uptr)ModelFormat.FBX.ordinal);
+}
+
+fn void preview_all_menu_clicked(Id item, void* user_data) @private
+{
+	dispatch({ .kind = PREVIEW_MODELS });
+}
+
+fn void convert_menu_clicked(Id item, void* user_data) @private
+{
+	dispatch({ .kind = CONVERT_MODELS, .value = (long)(uptr)user_data });
+}
+
+fn TreeMenu* tree_menu(bool tags, bool models) @private
+{
+	TreeMenu* t = &tree_menus[(tags ? 1 : 0) | (models ? 2 : 0)];
 	if (t.menu) return t;
 	t.menu = raven::menu_create();
 	MenuItem folder = t.menu.add_item("New Folder…");
 	folder.set_shortcut_text("Ctrl+Shift+N");
 	folder.set_clicked_callback(&new_folder_menu_clicked, null);
 	t.menu.add_separator();
+	if (models)
+	{
+		add_convert_items(t.menu);
+		t.menu.add_separator();
+	}
 	if (tags)
 	{
 		Menu sub = t.menu.add_menu("Tags");
@@ -743,6 +772,16 @@ fn Menu tree_blank_menu() @private
 
 int menu_node @private;   // the item right-clicked; 0 for the empty space
 
+Menu archive_models_menu @private;   // right click on models in an archive
+
+fn Menu archive_model_menu() @private
+{
+	if (archive_models_menu) return archive_models_menu;
+	archive_models_menu = raven::menu_create();
+	add_convert_items(archive_models_menu);
+	return archive_models_menu;
+}
+
 <*
  Right click on the tree in a project. On an item: New Folder (in its
  folder), Tags (the texture type of the selected textures), Rename, Delete.
@@ -750,6 +789,15 @@ int menu_node @private;   // the item right-clicked; 0 for the empty space
 *>
 fn void tree_context(Id tree, Id item, float x, float y, void* user_data) @private
 {
+	if (model.mode == ARCHIVE)
+	{
+		// an archive: Preview All and Export as OBJ / FBX, when models are selected
+		int node = node_of(item);
+		if (node <= 0) return;
+		tree_selection_changed(tree, item, null);
+		if (model.has_selected_models()) archive_model_menu().open(view.window, x, y);
+		return;
+	}
 	if (model.mode != PROJECT) return;
 	if (item == raven::INVALID_ID)
 	{
@@ -765,7 +813,7 @@ fn void tree_context(Id tree, Id item, float x, float y, void* user_data) @priva
 	TexTag current;
 	bool mixed;
 	bool tags = model.selected_tag(&current, &mixed);
-	TreeMenu* t = tree_menu(tags);
+	TreeMenu* t = tree_menu(tags, model.has_selected_models());
 	if (tags) foreach (tag : TexTag::values) t.items[tag.ordinal].set_checked(!mixed && tag == current);
 	t.menu.open(view.window, x, y);
 }
@@ -998,6 +1046,50 @@ fn void expand(TreeView view_tree, Model* m, int id)
 	}
 }
 
+<*
+ Opens a folder and every folder below it (Alt + double click, or * on the
+ keypad as in Explorer). Parents are opened before their children, so each
+ one has its items by the time its subfolders are reached.
+*>
+fn void expand_all(TreeView view_tree, Model* m, int id) => @pool()
+{
+	if (id <= 0 || id >= m.tree.len() || !m.tree.is_folder(id)) return;
+	List{int} todo;
+	todo.init(tmem);
+	todo.push(id);
+	while (todo.len())
+	{
+		int f = todo.pop()!!;
+		expand(view_tree, m, f);
+		foreach (c : m.tree.children_of(f))
+		{
+			if (m.tree.is_folder(c)) todo.push(c);
+		}
+	}
+	render_tags();
+}
+
+<* Closes a folder and every opened folder below it (Alt + double click on an open folder). *>
+fn void collapse_all(TreeView view_tree, Model* m, int id) => @pool()
+{
+	if (id <= 0 || id >= m.tree.len() || !m.tree.is_folder(id)) return;
+	List{int} todo;
+	todo.init(tmem);
+	todo.push(id);
+	while (todo.len())
+	{
+		int f = todo.pop()!!;
+		if (f >= tree_items.len() || tree_items[f] == raven::INVALID_ID) continue;
+		tree_items[f].set_expanded(false);
+		if (!populated[f]) continue;   // nothing opened below a folder that never had items
+		foreach (c : m.tree.children_of(f))
+		{
+			if (m.tree.is_folder(c)) todo.push(c);
+		}
+	}
+	render_tags();
+}
+
 <* Recreates the items of the tree from Model.tree. *>
 fn void render_tree(TreeView view_tree, Model* m)
 {
@@ -1098,6 +1190,25 @@ fn CInt tree_event(Id widget, Event* event, void* user_data)
 	switch (event.type)
 	{
 		case EventType.MOUSE_DOWN:
+			// Alt + double click on a folder: open (or close) it with all its subfolders
+			if (event.button == MouseButton.LEFT && event.clicks == 2 && event.modifiers.has(Modifier.ALT))
+			{
+				TreeView t = (TreeView)widget;
+				TreeItem item = t.get_item_at(event.local_x, event.local_y);
+				int id = node_of(item);
+				if (id > 0 && model.tree.is_folder(id))
+				{
+					if (item.is_expanded())
+					{
+						collapse_all(t, &model, id);
+					}
+					else
+					{
+						expand_all(t, &model, id);
+					}
+					return raven::TRUE;
+				}
+			}
 			drag_armed = event.button == MouseButton.LEFT && event.clicks == 1
 				&& ((TreeView)widget).get_item_at(event.local_x, event.local_y) != raven::INVALID_ID;
 			drag_x = event.local_x;
@@ -1133,6 +1244,16 @@ fn CInt tree_event(Id widget, Event* event, void* user_data)
 			if (event.key == Key.A && event.modifiers.has(Modifier.CTRL))
 			{
 				dispatch({ .kind = SELECT_ALL });
+				return raven::TRUE;
+			}
+			if (event.key == Key.KP_MULTIPLY)
+			{
+				// * on the keypad (as in Explorer): everything below the selected folder
+				TreeView t = (TreeView)widget;
+				int id = t.get_selection_count() > 0 ? node_of(t.get_selection(0)) : -1;
+				if (model.focus > 0) id = model.focus;
+				if (id > 0 && !model.tree.is_folder(id)) id = model.tree.folder_of(id);
+				expand_all(t, &model, id);
 				return raven::TRUE;
 			}
 		default:

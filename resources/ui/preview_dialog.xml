@@ -1,0 +1,29 @@
+<!--
+  The large preview: opens on a double click on the preview of the details
+  panel. A texture fitted to the stage (wheel: zoom, drag: move), or the
+  model drawn at the stage's size (left drag: turn, right or middle drag:
+  move, wheel: zoom), lit. src/gui/preview_dialog.c3 sizes the stage from the
+  window and fills the named widgets. Esc, the ✕ or a click outside closes it.
+-->
+<Border Padding="16,14,16,14">
+    <VBox Spacing="10">
+        <HBox Spacing="8">
+            <VBox Spacing="2" Slot.Fill="1">
+                <Label Name="title" TextSize="17"/>
+                <Label Name="info" TextSize="12" Opacity="0.65"/>
+            </VBox>
+            <!-- a texture with alpha: how it is shown (A cycles too) -->
+            <Button Name="alpha" Text="Alpha: Shown" Visibility="Collapsed" OnClicked="big.alpha" Slot.VAlign="Center" Tooltip="How the alpha channel is shown: over a checkerboard, hidden (the colour alone: alpha is often a gloss or specular mask), or on its own as grey (A)."/>
+            <Button Name="reset" Text="Reset View" OnClicked="big.reset" Slot.VAlign="Center" Tooltip="Back to the first view: the whole texture, or the model from the front at its full size (R or double click)."/>
+            <!-- ✕ in the corner, like the close button of a window -->
+            <Button Name="close" Text="✕" Style="Flat" Width="34" Height="30" OnClicked="big.close" Slot.VAlign="Top" Tooltip="Close (Esc, or click outside)."/>
+        </HBox>
+        <Border Name="stage" CornerRadius="6" Background="#80808018">
+            <!-- a model: the view cube goes over the image's top right corner (view_cube.c3) -->
+            <Overlay Name="stage_box">
+                <Image Name="image" Stretch="Fit"/>
+            </Overlay>
+        </Border>
+        <Label Name="hint" TextSize="12" Opacity="0.55"/>
+    </VBox>
+</Border>

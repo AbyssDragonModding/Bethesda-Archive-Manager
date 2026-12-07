@@ -48,16 +48,19 @@
 				</VBox>
 				<!-- Center: archive contents -->
 				<VBox Slot.Fill="3.0" Spacing="6" Slot.Padding="8">
-					<HBox Spacing="8">
-						<VBox Slot.Fill="1" Spacing="0">
-							<!-- ✕ closes what is on show, like the close button of a tab -->
-							<HBox Spacing="2">
-								<Label Name="view_title" TextSize="16" Slot.VAlign="Center">No archive open</Label>
-								<Button Name="btn_close" Text="✕" Style="Flat" OnClicked="archive.close" Slot.VAlign="Center" Tooltip="Close what is shown here. (Ctrl+W)"/>
-							</HBox>
-							<Label Name="view_info" Opacity="0.65" TextSize="12">Pick an archive on the left, open one, or start a project.</Label>
-						</VBox>
-						<TextInput Name="filter" Placeholder="Filter files…  (Ctrl+F)" Width="164" Tooltip="Show only the files whose path contains this text, for example iron or _n.dds. Esc clears it."/>
+					<!-- The title has the panel's whole width to itself, above the filter and
+                         buttons. title_box clips, and a title still too long is shortened
+                         with … to fit (view.c3, fit_title). -->
+					<VBox Name="title_box" Spacing="0" Slot.HAlign="Fill">
+						<!-- ✕ closes what is on show, like the close button of a tab -->
+						<HBox Spacing="2">
+							<Label Name="view_title" TextSize="16" Slot.VAlign="Center">No archive open</Label>
+							<Button Name="btn_close" Text="✕" Style="Flat" OnClicked="archive.close" Slot.VAlign="Center" Tooltip="Close what is shown here. (Ctrl+W)"/>
+						</HBox>
+						<Label Name="view_info" Opacity="0.65" TextSize="12">Pick an archive on the left, open one, or start a project.</Label>
+					</VBox>
+					<HBox Spacing="8" MinHeight="16">
+						<TextInput Name="filter" Placeholder="Filter files…  (Ctrl+F)" MinWidth="164" Slot.Fill="1" Tooltip="Show only the files whose path contains every word, for example iron _n.dds. * and ? are wildcards, | separates alternatives, and tag:normal (or #normal) finds a texture type. Esc clears it."/>
 						<Button Text="Select All" Style="Flat" OnClicked="tree.select_all" Slot.VAlign="Center" Tooltip="Select every file in the list. (Ctrl+A)"/>
 						<Button Text="Select None" Style="Flat" OnClicked="tree.select_none" Slot.VAlign="Center" Tooltip="Clear the selection."/>
 						<Button Name="btn_extract_selected" Text="Extract Selected" OnClicked="archive.extract_selected" Slot.VAlign="Center" Tooltip="Copy the selected files and folders out of the archive into a folder you choose. (Ctrl+E)"/>
@@ -78,6 +81,7 @@
 							<Label TextSize="12" Opacity="0.65">EXTRACTING</Label>
 							<Checkbox Name="opt_processes" Text="Safe mode for damaged archives" Style="Switch" OnChanged="extract.safe_mode" Tooltip="Extracts in separate helper programs, so a broken file can't crash the app: the rest still comes out and the bad files are counted as failed. A little slower, and errors give less detail. Leave off for normal use."/>
 							<Label TextSize="12" Opacity="0.6" Wrap="true">Turn on if extracting an archive closes the app.</Label>
+							<Checkbox Name="opt_related" Text="Include textures and materials of models" Style="Switch" Checked="true" OnChanged="extract.related" Tooltip="Extract Selected also brings out what the selected models (.nif) use: their textures, their material files (.bgsm, .bgem, .mat) and the textures those name, and Starfield's .mesh files. They are looked for in the open archives, then in the other archives of the model's game folder, and keep their folders, so the result works as a mod. Extract All is not changed."/>
 							<Separator Slot.Padding="0,6"/>
 							<Label TextSize="12" Opacity="0.65">CREATING ARCHIVES</Label>
 							<Label>Target Version</Label>

@@ -223,3 +223,23 @@ fn void process_scales_width_and_height_apart() @test
 		free(tagged.data.ptr);
 	};
 }
+
+fn void preview_shows_alpha() @test
+{
+	char[4] half = { 200, 100, 0, 128 };
+	char[4] clear = { 200, 100, 0, 0 };
+	char[4] solid = { 200, 100, 0, 255 };
+	char[4] out;
+	textures::view_pixel(&solid, &out, 0, 0, BLEND, 8);
+	assert(out == (char[4]){ 200, 100, 0, 255 }, "opaque: the colour");
+	textures::view_pixel(&clear, &out, 0, 0, BLEND, 8);
+	assert(out == (char[4]){ textures::CHECKER_LIGHT, textures::CHECKER_LIGHT, textures::CHECKER_LIGHT, 255 }, "transparent: the checkerboard");
+	textures::view_pixel(&clear, &out, 8, 0, BLEND, 8);
+	assert(out[0] == textures::CHECKER_DARK, "the next square is the other shade");
+	textures::view_pixel(&half, &out, 0, 0, BLEND, 8);
+	assert(out[0] > textures::CHECKER_LIGHT && out[2] < textures::CHECKER_LIGHT && out[3] == 255, "half: mixed");
+	textures::view_pixel(&half, &out, 0, 0, COLOUR, 8);
+	assert(out == (char[4]){ 200, 100, 0, 255 }, "colour only: alpha ignored");
+	textures::view_pixel(&half, &out, 0, 0, ALPHA, 8);
+	assert(out == (char[4]){ 128, 128, 128, 255 }, "alpha only: grey");
+}

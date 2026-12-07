@@ -1,0 +1,35 @@
+<!--
+  The launcher's window (launcher/launcher.c3): checks for a newer release,
+  shows its download and install, then starts the app. Widgets with a Name are
+  filled by the code; OnClicked strings are handled in on_action there.
+  The window itself (no OS frame, fixed size) is created in the code.
+-->
+<VBox Spacing="0">
+    <HeaderBar Name="header" Title="" Slot.HAlign="Fill">
+        <Label TextSize="12" Opacity="0.6" Slot.VAlign="Center" Slot.Padding="6,0">Launcher</Label>
+    </HeaderBar>
+    <Border Padding="26,6,26,20" Slot.Fill="1">
+        <VBox Spacing="16">
+            <HBox Spacing="16">
+                <Image Name="logo" Width="64" Height="64" Stretch="Fit" Slot.VAlign="Center"/>
+                <VBox Spacing="3" Slot.VAlign="Center">
+                    <Label TextSize="20">Bethesda Archive Manager</Label>
+                    <Label Name="version" TextSize="13" Opacity="0.65"/>
+                </VBox>
+            </HBox>
+
+            <VBox Spacing="8" Slot.Fill="1">
+                <Label Name="status" TextSize="14" Wrap="true">Checking for updates…</Label>
+                <ProgressBar Name="progress" Visibility="Hidden" Slot.HAlign="Fill"/>
+                <Label Name="detail" TextSize="12" Opacity="0.6" Wrap="true"/>
+            </VBox>
+
+            <HBox Spacing="8">
+                <Checkbox Name="auto_check" Text="Check for updates at startup" Slot.VAlign="Center"
+                          Tooltip="When this is off, the launcher starts the app straight away."/>
+                <Spacer Slot.Fill="1"/>
+                <Button Name="btn_start" Text="Start" Style="Primary" Visibility="Collapsed" OnClicked="launcher.start"/>
+            </HBox>
+        </VBox>
+    </Border>
+</VBox>

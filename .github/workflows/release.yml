@@ -1,5 +1,10 @@
 # Builds the -O3 release of Bethesda Archive Manager on Windows and packages it with
-# raven.dll (the Raven UI library) next to the exe.
+# raven.dll (the Raven UI library) and the launcher next to the exe.
+#
+# The launcher (Bethesda-Archive-Manager-Launcher.exe) updates installs from these
+# releases: it reads /releases/latest, downloads the zip named below, checks it against
+# the SHA-256 GitHub publishes for every asset ("digest" in the API), and reads the
+# installed version from version.txt in the zip. Keep the zip's name and flat layout.
 #
 # - Push a tag like `v0.2.0`: builds, then publishes a GitHub release with the zip.
 # - Run it by hand (Actions > Release > Run workflow): builds and uploads the zip as a
@@ -49,6 +54,7 @@ jobs:
 
       - name: Build release
         # --trust=full lets the copy-raven-dll target copy raven.dll into build\release.
+        # It builds the launcher's release target first (depends-on in project.json).
         run: c3c build "$env:APP-Release" --trust=full
 
       - name: Package
@@ -58,12 +64,15 @@ jobs:
           $name = "$env:APP-$version-windows-x64"
           $dir = "dist\$name"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          Copy-Item "build\release\$env:APP.exe", "build\release\raven.dll", README.md, LICENSE $dir
+          Copy-Item "build\release\$env:APP.exe", "build\release\$env:APP-Launcher.exe", "build\release\raven.dll", README.md, LICENSE $dir
           Copy-Item lib\raven.c3l\LICENSE "$dir\LICENSE-raven"
+          # The installed version, read by the launcher to decide whether to update
+          # (a dev-... build has none it can read, so it is never updated).
+          Set-Content -Path "$dir\version.txt" -Value $version -Encoding ascii
 
           # The runner has Visual Studio, so an exe linked to the debug runtime still starts
           # here (and passes the smoke test) but not on players' PCs. Refuse to ship one.
-          foreach ($bin in "$dir\$env:APP.exe", "$dir\raven.dll") {
+          foreach ($bin in "$dir\$env:APP.exe", "$dir\$env:APP-Launcher.exe", "$dir\raven.dll") {
             $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($bin))
             foreach ($debugDll in 'VCRUNTIME140D.dll', 'ucrtbased.dll', 'MSVCP140D.dll') {
               if ($text.IndexOf($debugDll, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
@@ -77,6 +86,8 @@ jobs:
           # It's a GUI-subsystem exe, so wait for it explicitly to get its exit code.
           $check = Start-Process "$dir\$env:APP.exe" -ArgumentList '--check-ui' -NoNewWindow -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "--check-ui failed with exit code $($check.ExitCode)" }
+          $check = Start-Process "$dir\$env:APP-Launcher.exe" -ArgumentList '--check-ui' -NoNewWindow -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "launcher --check-ui failed with exit code $($check.ExitCode)" }
 
           Compress-Archive -Path "$dir\*" -DestinationPath "dist\$name.zip"
           # Debug symbols, kept out of the zip, for reading crash backtraces.

@@ -43,7 +43,10 @@
       // shell32 / ole32: dragging files out to Explorer (src/platform/shell_drag.c3)
       // user32 / gdi32: reading the icons of the games' executables (src/platform/exe_icon.c3)
       "linked-libraries": [ "shell32", "ole32", "user32", "gdi32" ],
-      "depends-on": [ "copy-raven-dll" ],
+      // The exe icon: resources/icons/app-icon.res, made by scripts/make_icon.py.
+      "link-args": [ "resources/icons/app-icon.res" ],
+      // The launcher is built with the app (it is shipped next to it).
+      "depends-on": [ "copy-raven-dll", "Bethesda-Archive-Manager-Launcher" ],
     },
     // Release build: `c3c build Bethesda-Archive-Manager-Release --trust=full`, into build/release.
     // -O3: unsafe (no bounds / contract checks) but keeps panic messages and backtraces,
@@ -54,6 +57,27 @@
       "output": "build/release",
       "opt": "O3",
       "linked-libraries": [ "shell32", "ole32", "user32", "gdi32" ],
+      "link-args": [ "resources/icons/app-icon.res" ],
+      "depends-on": [ "copy-raven-dll", "Bethesda-Archive-Manager-Launcher-Release" ],
+    },
+    // The launcher (launcher/): checks GitHub for a newer release, installs it, starts the app.
+    // Built with the app (its depends-on), into build/ next to it; the -Release one into build/release.
+    // winhttp: the update check and download; shell32: CommandLineToArgvW.
+    "Bethesda-Archive-Manager-Launcher": {
+      "type": "executable",
+      "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
+      "linked-libraries": [ "winhttp", "shell32", "user32", "advapi32" ],
+      "link-args": [ "resources/icons/app-icon.res" ],
+      "depends-on": [ "copy-raven-dll" ],
+    },
+    "Bethesda-Archive-Manager-Launcher-Release": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager-Launcher",
+      "output": "build/release",
+      "opt": "O2",
+      "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
+      "linked-libraries": [ "winhttp", "shell32", "user32", "advapi32" ],
+      "link-args": [ "resources/icons/app-icon.res" ],
       "depends-on": [ "copy-raven-dll" ],
     },
     // Copies raven.dll (the Raven UI library) next to both exes before they are built.

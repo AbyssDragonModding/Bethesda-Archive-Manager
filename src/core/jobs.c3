@@ -12,9 +12,9 @@
 *>
 module bam::core::jobs;
 import std::io, std::io::file, std::io::path, std::thread, std::atomic, std::time, std::math;
-import std::collections::list, std::os::process, std::os::env, std::sort, std::time::clock;
+import std::collections::list, std::collections::map, std::os::process, std::os::env, std::sort, std::time::clock;
 import bam::formats::dds;
-import bam::formats, bam::core::threading, bam::core::project, bam::diagnostics, bam::textures;
+import bam::formats, bam::core::threading, bam::core::project, bam::diagnostics, bam::textures, bam::meshes;
 
 enum JobKind : char
 {
@@ -60,6 +60,13 @@ struct Job
 	String out_dir;
 	bool use_processes;
 	String exe;
+	// extract: the files the selected models need (with_related)
+	bool with_related;
+	List{Archive*} search;        // open archives to look in (the job doesn't own them)
+	List{Archive*} own_archives;  // opened by the job for those files; closed when it is freed
+	Atomic{int} related_added;
+	Atomic{int} related_missing;
+	String missing_example;       // the first file not found (heap, "" none)
 	// build
 	Builder builder;
 	String out_path;
@@ -90,6 +97,9 @@ fn void Job.init(&self, JobKind kind)
 	(void)self.error_lock.init();
 	self.batch.init();
 	self.items.init(mem);
+	// a List not initialised allocates from tmem: these outlive the caller's and the job's pools
+	self.search.init(mem);
+	self.own_archives.init(mem);
 	self.started = clock::now();
 }
 
@@ -110,6 +120,10 @@ fn void Job.free(&self)
 	self.batch.destroy();
 	self.error_lock.destroy();
 	self.items.free();
+	self.search.free();
+	foreach (a : self.own_archives) a.close();
+	self.own_archives.free();
+	if (self.missing_example.len) free(self.missing_example.ptr);
 	if (self.kind == BUILD) self.builder.free();
 	foreach (p : self.tex_paths) free(p.ptr);
 	self.tex_paths.free();
@@ -148,13 +162,18 @@ fn void Job.finish(&self, JobState state)
 
 <*
  Extracts `items` below `out_dir`, each with its path in its archive. The
- archives must stay open until the job is freed.
+ archives must stay open until the job is freed. With `with_related`, the
+ files the selected models (.nif) need come along: looked for in `search`
+ (the open archives), then in the other archives of each model's folder
+ (see collect_related).
 *>
-fn Job* start_extract(ExtractItem[] items, String out_dir, bool use_processes = false, String exe = "")
+fn Job* start_extract(ExtractItem[] items, String out_dir, bool use_processes = false, String exe = "", bool with_related = false, Archive*[] search = {})
 {
 	Job* job = mem::new(Job);
 	job.init(EXTRACT);
 	job.items.push_all(items);
+	job.with_related = with_related;
+	job.search.push_all(search);
 	job.out_dir = out_dir.copy(mem);
 	job.use_processes = use_processes && exe.len > 0;
 	job.exe = exe;
@@ -169,6 +188,111 @@ fn ExtractItem[] all_items(Archive* archive, Allocator allocator)
 	ExtractItem[] items = alloc::alloc_array(allocator, ExtractItem, archive.len());
 	foreach (i, &it : items) *it = { archive, i };
 	return items;
+}
+
+// ---------------------------------------------------------------- a model's files
+
+<* Where the files of the models are looked for: every entry of the open archives, by path. *>
+struct RelatedLookup @private
+{
+	Job* job;
+	HashMap{String, ExtractItem} entries;   // keys: the archives' own entry paths
+	String data_dir;                         // the folder of the model being looked at
+}
+
+<* The entry `path` is in: in an open archive, else in another archive of the model's folder (opened once, kept by the job). *>
+fn ExtractItem? RelatedLookup.find(&self, String path) @private
+{
+	if (try it = self.entries.get(path)) return it;
+	sz index;
+	String archive = meshes::locate_file(path, self.data_dir, &index)!;
+	Archive* a = null;
+	foreach (o : self.job.search) if (o.file_path == archive) a = o;
+	foreach (o : self.job.own_archives) if (o.file_path == archive) a = o;
+	if (!a)
+	{
+		a = formats::open(archive)!;
+		self.job.own_archives.push(a);
+	}
+	if (index >= a.len() || a.entries[index].path != path) return formats::ENTRY_OUT_OF_RANGE~;
+	return { a, index };
+}
+
+fn bool related_exists(void* ctx, String path) @private
+{
+	RelatedLookup* l = ctx;
+	return @ok(l.find(path));
+}
+
+fn char[]? related_read(void* ctx, String path) @private
+{
+	RelatedLookup* l = ctx;
+	ExtractItem it = l.find(path)!;
+	return it.archive.read(tmem, it.index);
+}
+
+<*
+ Adds to the items the files the selected models need (textures, materials,
+ Starfield's .mesh files) that are not among them already; counts those
+ that can't be found.
+*>
+fn void Job.collect_related(&self) @private
+{
+	diagnostics::set_activity("finding the files of the models", "");
+	RelatedLookup look = { .job = self };
+	look.entries.init(mem);
+	defer look.entries.free();
+	foreach (a : self.search)
+	{
+		for (sz i = 0; i < a.len(); i++)
+		{
+			if (!look.entries.has_key(a.entries[i].path)) look.entries.set(a.entries[i].path, { a, i });
+		}
+	}
+	HashMap{String, bool} have;
+	have.init(mem);
+	defer have.free();
+	foreach (it : self.items) have.set(it.archive.entries[it.index].path, true);
+	sz count = self.items.len();
+	for (sz k = 0; k < count; k++)
+	{
+		if (self.batch.is_cancelled()) return;
+		ExtractItem model = self.items[k];
+		String name = model.archive.entries[model.index].path;
+		if (!name.ends_with(".nif")) continue;
+		@pool()
+		{
+			char[]? data = model.archive.read(tmem, model.index);
+			if (catch data) continue;
+			// the model's folder: where its archive is (a game's Data folder)
+			String dir = model.archive.file_path;
+			sz slash = math::max(dir.rindex_of_char('\\') ?? -1, dir.rindex_of_char('/') ?? -1);
+			look.data_dir = slash > 0 ? dir[:slash] : "";
+			meshes::RelatedSource src = { &look, &related_exists, &related_read, look.data_dir };
+			List{String} found;
+			List{String} missing;
+			found.init(tmem);
+			missing.init(tmem);
+			if (catch meshes::related_files(data, &src, &found, &missing, tmem)) continue;
+			foreach (path : found)
+			{
+				if (have.has_key(path)) continue;
+				ExtractItem? it = look.find(path);
+				if (catch it) continue;
+				// the key must outlive this pool: the archive's own copy of the path
+				have.set(it.archive.entries[it.index].path, true);
+				self.items.push(it);
+				self.related_added.add(1);
+			}
+			foreach (path : missing)
+			{
+				self.related_missing.add(1);
+				if (!self.missing_example.len) self.missing_example = path.copy(mem);
+				diagnostics::log_info(string::tformat("extract: %s needs %s, not found", name, path));
+			}
+		};
+	}
+	self.total.store(self.items.len());
 }
 
 fn void extract_one(void* ctx, sz i) @private
@@ -202,6 +326,7 @@ fn int extract_main_body(void* arg) @private
 	threading::lower_thread_priority();   // background work: the UI thread goes first
 	diagnostics::set_activity("extracting", job.items.len() ? job.items[0].archive.file_path : "");
 	(void)path::mkdir(job.out_dir, true);
+	if (job.with_related) job.collect_related();
 	if (job.use_processes)
 	{
 		extract_with_processes(job);

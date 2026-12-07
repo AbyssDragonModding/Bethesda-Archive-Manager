@@ -5,15 +5,23 @@ Bethesda games keep their meshes, textures, sounds and scripts packed inside **a
 
 ## Getting started
 
-1. Put `Bethesda-Archive-Manager.exe` and `raven.dll` in the same folder.
-2. Run `Bethesda-Archive-Manager.exe`.
+1. Download the zip from the [latest release](https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/releases/latest) and unpack it into a folder of its own (one you can write to, so not `Program Files`).
+2. Run `Bethesda-Archive-Manager-Launcher.exe`. Pin it to the taskbar or make a shortcut to it if you like.
 
 That's it. Your installed games show up on the left by themselves, each with its archives. There is nothing to set up.
 
+### Updates
+
+The launcher keeps BAM up to date by itself. Each time you start it, it asks GitHub whether there's a newer release. If there is, it downloads it, checks it against the checksum GitHub publishes, installs it and starts it, showing its progress as it goes. If anything goes wrong, the version you had is put back and started.
+
+When you're offline, or GitHub can't be reached, the launcher just starts the version you have. To turn the check off, untick **Check for updates at startup**. To change that setting when no update is waiting, hold **Shift** while starting the launcher: the window then stays open until you click **Start**. The setting is kept in `launcher.ini` next to the launcher.
+
+You can still run `Bethesda-Archive-Manager.exe` directly. It just won't check for updates.
+
 ## What BAM can do
 
-- **Look inside any archive** and browse it like a folder in Explorer, with a preview of every texture.
-- **Copy files out** (extract) with one click, or by dragging them to your desktop.
+- **Look inside any archive** and browse it like a folder in Explorer, with a preview of every texture and a lit, textured 3D preview of every model, alone or several together.
+- **Copy files out** (extract) with one click, or by dragging them to your desktop. Extracting a model can bring its textures and materials along with it, and models can be exported to OBJ or FBX for Blender and other 3D programs.
 - **Make your own archives** for your mods, for any game, and save the setup as a project to rebuild in one click.
 - **Optimise textures while building**: pick the right format for the game, or shrink them to 50%, 25% or 12.5% for lighter versions of a mod.
 - **Never touches your originals.** Your game's archives and your mod's files stay exactly as they were.
@@ -38,17 +46,57 @@ Both `.bsa` and `.ba2` files work, including texture archives and very large arc
 - **Double-click an archive** in the games list on the left to open it. You can also click **Open Archive…**, or drop a `.bsa` / `.ba2` file onto the window.
 - **Finding an archive:** a game with many archives has a filter box under its name. Type part of a name to narrow the list. `*` stands for any text, and `|` lets you look for several things at once: `*textures | *meshes` shows only the texture and mesh archives. **Esc** clears it.
 - **Opening several at once:** **Shift+click** a second archive to pick the whole range (Textures0 to Textures9, say) or **Ctrl+click** to add one, then double-click. They show up together as one folder tree, and the panel on the right tells you which archive each file comes from.
-- **Browsing:** open folders as in Explorer, and select files with **Ctrl+click**, **Shift+click** or **Ctrl+A**. To find a file, type part of its name in **Filter files…** (**Ctrl+F**).
-- **Previews:** click a texture (`.dds`) to see it, with its size and format, in the panel on the right.
-- **Double-click a file** to open a copy of it in its usual program.
+- **Browsing:** open folders as in Explorer, and select files with **Ctrl+click**, **Shift+click** or **Ctrl+A**. To find a file, type part of its path in **Filter files…** (**Ctrl+F**). It works like the archive filter (`*`, `?`, `|`), and several words must all match: `iron armor` finds files whose path has both. `tag:` (or `#`) looks for a texture type instead, with wildcards too: `tag:normal` shows the normal maps, `tag:*normal` adds model-space normals, and `armor tag:normal` the normal maps of armor.
+- **Previews:** click a texture or a model to see it in the panel on the right, and double click the preview to open it large. See [Previews](#previews).
+- **Texture types:** each texture has a coloured tag with the type its name gives it (Diffuse, Normal, Specular …). See [Texture types](#texture-types).
+- **Double-click a file** to open a copy of it in its usual program. A Starfield model opens in NifSkope with its `.mesh` files beside it, so it loads whole.
 - **Closing:** click **✕** next to the archive's name, or press **Ctrl+W**.
 
 Archives open instantly, even ones with hundreds of thousands of files. BAM also reads the archives you're likely to open next in the background.
+
+## Previews
+
+### Textures and models in the side panel
+
+- **Textures** (`.dds`): click one to see it with its size and format. See-through parts show over a checkerboard.
+- **Models** (`.nif`): click one to see it lit and textured, and drag over it to turn it. Models of every game from Morrowind to Starfield are shown, with their textures found where the game finds them: loose files in the Data folder first, then its archives. The first model you look at in a folder takes a moment while BAM notes which archive holds which texture. For Starfield, BAM also reads the shapes from their `.mesh` files and the textures from the game's material database.
+- **In a project**, models and textures preview the same way. A model's textures and materials are looked for first among the project's own files, under the paths they'll have in the archive (so a texture you added from another folder, or renamed in the project, is the one shown), then in your mod's folder, then in the game the project builds for. Your meshes show textured even when they use the game's own textures.
+- A few Oblivion models (some with particle effects) show only the parts BAM can read. Hovering over the model says so.
+
+### The large preview
+
+Double click a preview to open it in a big window of its own. **Esc**, the **✕** or a click outside the window closes it.
+
+- **Models:** drag to turn the model any way, drag with the right or middle button to move it, and use the wheel to zoom in on the point under the pointer. **R** or a double click goes back to the first view.
+- **The view cube** in the corner turns with the model. Click one of its faces to see the model from the front, back, sides, top or bottom, or an edge or corner to see it from in between.
+- **Textures** zoom and move the same way. The **Alpha** button (or **A**) shows a texture's alpha, hides it (handy when the alpha is a gloss or specular mask), or shows it on its own.
+- **Several models together:** select models (or a folder of them), right-click › **Preview All**, and they open as one model, each where it sits in the game. Handy for a set of armour pieces or a weapon with its mods.
+
+Previews are drawn on all your CPU cores, so turning even large models stays smooth.
+
+### What the models show
+
+Models look as close to the game as BAM can make them:
+
+- **See-through parts** (glass, hair, leaves, fences) are cut out or blended as in the game, including the settings in Fallout 4's and Fallout 76's material files and Starfield's materials.
+- **Glows, fire and magic effects** are drawn unlit in their colour and fade towards their edges.
+- **Vertex colours** (the shading painted into rocks, trees and buildings) tint the model as each game uses them. Starfield models use them where their material says to.
+- **Texture maps:** the large preview uses the maps each game uses, read from the model and its material files:
+  - **Morrowind and Oblivion:** dark, detail, decal, gloss and glow textures. Oblivion's `_n` normal maps, with their shine in the alpha, and its `_g` glow maps.
+  - **Fallout 3 and New Vegas:** glow, parallax (height) and environment maps with their masks, and the shine in the normal map's alpha.
+  - **Skyrim and Skyrim Special Edition:** the colour and power of the shine, glow, parallax, and environment (cube) maps with their masks. Also model-space normal maps (`_msn`), back-lit leaves and ears (`_b`), rim and soft lighting, skin and hair tints, and the tint and detail masks of faces.
+  - **Fallout 4:** smooth-spec maps (`_s`), glow, environment maps with their masks, greyscale-to-palette colours (`_grad`), back lighting and subsurface glow, all from the `.bgsm` files.
+  - **Fallout 76:** its physically based materials, with their reflectance (`_r`) and lighting (`_l`) maps.
+  - **Starfield:** colour, normal, opacity, roughness, metalness, ambient occlusion, height and glowing (emissive) maps.
+
+When a model reflects its surroundings without naming a cube map, the game's default one is used if it's found, otherwise a plain studio. Some things aren't drawn yet: Starfield's extra material layers, see-through skin and leaves (translucency), Skyrim's ice and multilayer surfaces, Fallout 4's wrinkle maps, and Morrowind's bump maps.
 
 ## Getting files out (extracting)
 
 - **Extract Selected** copies the files and folders you selected. **Extract All** copies everything. You choose the folder, and the files arrive in their usual folders (`meshes\…`, `textures\…`), ready to use.
 - **Drag and drop:** drag files or folders from the list straight to Explorer or your desktop.
+- **A model with what it uses:** with **Include textures and materials of models** on (under **Extracting**, on by default), **Extract Selected** also brings out the textures of the selected models, their material files (`.bgsm`, `.bgem`, `.mat`) and the textures those name, and Starfield's `.mesh` files. They're looked for in the open archives, then in the other archives of the game's folder, and keep their folders, so the result works as a mod. **Extract All** isn't affected.
+- **Export models as OBJ or FBX:** right-click one or more `.nif` files (or a folder of them) and choose **Export as OBJ…** or **Export as FBX…**, then pick a folder. Each model is written with its textures as PNG files in a `textures` folder next to it, already connected to its materials (colour, normal map, and the alpha of see-through parts), so it opens textured in Blender, 3ds Max, Maya and other 3D programs. Each part of the model becomes its own object. FBX files come in at the model's real size; OBJ files keep the game's units, like NifSkope's. Models from every game from Morrowind to Starfield can be exported, from an archive or from a project.
 - Extraction uses all your CPU cores in the background. The progress bar at the bottom shows how far along it is, and **Cancel** (or **Esc**) stops it.
 
 **Safe mode for damaged archives.** If extracting an archive makes the app close, turn on **Safe mode for damaged archives** under **Extracting** on the right, then try again. BAM then extracts in separate helper programs, so a broken file can't take the app down: everything else still comes out, and the broken files are counted as failed. It's a little slower and its error messages are less detailed, so leave it off for normal use.
@@ -121,7 +169,7 @@ When the build finishes, the status bar tells you how many textures were convert
 
 ### Texture types
 
-BAM works out what kind each texture is from its name. `iron_n.dds` is a normal map, `iron_rough.dds` a roughness map, and anything in an `interface` folder is a UI texture. In a project, each texture shows its type as a coloured tag at the right of its row:
+BAM works out what kind each texture is from its name. `iron_n.dds` is a normal map, `iron_rough.dds` a roughness map, and anything in an `interface` folder is a UI texture. In a project or an open archive, each texture shows its type as a coloured tag at the right of its row:
 
 - **Orange**: colour (Diffuse, Albedo)
 - **Blue**: normal maps
@@ -131,7 +179,7 @@ BAM works out what kind each texture is from its name. `iron_n.dds` is a normal 
 - **Green**: UI and HUD
 - **Grey "Diffuse?"**: the name doesn't say, so it's treated as a colour texture
 
-If a type is wrong, or shows the grey **Diffuse?**, select the textures, right-click › **Tags**, and choose the right one. A type you set has a dot at the start of its tag, wins over the name, and is saved with the project. **Detect from Name** goes back to the name.
+In an archive the tags only show what the names say. In a project, if a type is wrong, or shows the grey **Diffuse?**, select the textures, right-click › **Tags**, and choose the right one. A type you set has a dot at the start of its tag, wins over the name, and is saved with the project. **Detect from Name** goes back to the name.
 
 ## Compared with other tools
 
@@ -144,7 +192,9 @@ If a type is wrong, or shows the grey **Diffuse?**, select the textures, right-c
 | Create archives | ✔ `.bsa` and `.ba2` | — | `.ba2` only |
 | One app for every game | ✔ | ✔ | Separate editions per game |
 | Finds your installed games | ✔ | — | — |
-| Texture previews | ✔ | — | — |
+| Texture and model previews | ✔ | — | — |
+| Extract a model with its textures and materials | ✔ | — | — |
+| Export models to OBJ / FBX with their textures | ✔ | — | — |
 | Texture conversion and downscaling when building | ✔ | — | — |
 | Saved projects | ✔ | — | — |
 
@@ -178,7 +228,11 @@ If extracting a particular archive keeps closing the app, turn on **Safe mode fo
 | Space | Leave the selected files out of the build, or put them back (project) |
 | Delete | Remove the selected files and folders from the project |
 | F2 | Rename the selected file or folder (project) |
-| Esc | Clear a filter box, or cancel the current operation |
+| Esc | Clear a filter box, cancel the current operation, or close the large preview |
+| R | Back to the first view (large preview) |
+| A | Show, hide or isolate a texture's alpha (large preview) |
+| Alt + double click a folder | Open it and every folder inside it (do it again to close them all) |
+| `*` on the numeric keypad | Open the selected folder and every folder inside it |
 
 The theme button at the top switches between dark and light. Until you use it, BAM follows your Windows setting.
 
@@ -191,6 +245,9 @@ Bethesda-Archive-Manager.exe --list <archive>                       list the fil
 Bethesda-Archive-Manager.exe --extract <archive>... <out-folder>    extract everything (add --workers for safe mode)
 Bethesda-Archive-Manager.exe --build <folder> <out-file> <TARGET>   pack a folder into an archive
 Bethesda-Archive-Manager.exe --games                                list the installed games
+Bethesda-Archive-Manager.exe --export-model <archive> <part of a path> <out-folder> <obj|fbx>
+                                                                    export the models whose path holds that text
+Bethesda-Archive-Manager.exe --convert-texture <in.dds> <out.dds> <GAME>   process one texture as a build would
 ```
 
 `TARGET` is one of `MORROWIND`, `OBLIVION`, `FALLOUT3_SKYRIM_LE`, `SKYRIM_SE`, `FO4_GENERAL`, `FO4_TEXTURES`, `FO4NG_GENERAL`, `FO4NG_TEXTURES`, `STARFIELD_GENERAL` or `STARFIELD_TEXTURES`. Add `--textures <GAME>` to `--build` to process the textures first. Run `Bethesda-Archive-Manager.exe --help` for every option.
