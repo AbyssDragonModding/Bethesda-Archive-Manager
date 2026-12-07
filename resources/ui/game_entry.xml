@@ -7,7 +7,8 @@
   code, tint_game_headers). Instantiated once per detected game by
   src/gui/components.c3, which fills the named widgets. The icon is the one
   of the game's executable; when it cannot be read, a badge with the game's
-  initials and colour shows instead.
+  initials and colour shows instead. "store" is the logo of where the game
+  was found (Steam, GOG) or a folder for one added by hand.
 -->
 <VBox Spacing="2">
 	<Border Name="head" CornerRadius="6" Padding="4">
@@ -18,6 +19,7 @@
 					<Label Name="initials" TextSize="12" Color="#FFFFFF" Slot.HAlign="Center" Slot.VAlign="Center"/>
 				</Border>
 				<Button Name="title" Style="Flat" OnClicked="game.toggle" Slot.Fill="1" Slot.HAlign="Left"/>
+				<Image Name="store" Width="18" Height="18" Stretch="Fit" TintText="true" Opacity="0.8" Slot.VAlign="Center"/>
 				<Label Name="count" TextSize="12" Opacity="0.55" Slot.VAlign="Center" Slot.Padding="0,0,6,0"/>
 			</HBox>
 			<TextInput Name="archive_filter" Placeholder="Filter: *textures | *meshes" Slot.Padding="38,0,0,0" Visibility="Collapsed" Tooltip="Type part of a name to show only matching archives. * stands for any text: *textures shows every texture archive. Use | to look for several at once: *textures | *meshes. Esc clears it."/>

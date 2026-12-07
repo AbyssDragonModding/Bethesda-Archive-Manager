@@ -10,6 +10,18 @@ Bethesda games keep their meshes, textures, sounds and scripts packed inside **a
 
 That's it. Your installed games show up on the left by themselves, each with its archives. There is nothing to set up.
 
+### Your games
+
+BAM finds games installed from **Steam** and from **GOG** (GOG Galaxy or the offline installers). A small logo next to each game's name shows where it was found. If you own a game in both stores, both copies are listed, labelled **(Steam)** and **(GOG)**.
+
+Game missing? Click **+ Add Game…** above the list and choose the game's folder: the one the game is installed in, or its **Data** folder (**Data Files** for Morrowind). BAM works out which game it is. If it can't tell, it asks you to pick the game from a list. Games you add have a folder logo.
+
+Don't want a game in the list? Right-click its name › **Remove from the List**. This works for games BAM found too. Removing a game only takes it off the list. Its files aren't touched. It stays out of the list until you add it again with **+ Add Game…** or click **Auto Detect**.
+
+BAM looks for your games the first time it starts. After that it opens the list you've made. Installed a new game? Click **Auto Detect** above the list to look again. It adds the games missing from the list, including ones you removed.
+
+BAM keeps your game list and your theme in `settings.toml`, next to `Bethesda-Archive-Manager.exe`. Updates leave it alone. It's a plain text file you can open in Notepad. Close BAM before editing it. To have BAM look for new games every time it starts, change `auto_detect = false` to `auto_detect = true`.
+
 ### Updates
 
 The launcher keeps BAM up to date by itself. Each time you start it, it asks GitHub whether there's a newer release. If there is, it downloads it, checks it against the checksum GitHub publishes, installs it and starts it, showing its progress as it goes. If anything goes wrong, the version you had is put back and started.
@@ -95,8 +107,9 @@ When a model reflects its surroundings without naming a cube map, the game's def
 
 - **Extract Selected** copies the files and folders you selected. **Extract All** copies everything. You choose the folder, and the files arrive in their usual folders (`meshes\…`, `textures\…`), ready to use.
 - **Drag and drop:** drag files or folders from the list straight to Explorer or your desktop.
+- **Export textures as pictures:** right-click one or more `.dds` textures (or a folder of them) and choose **Export › PNG…**, **BMP…** or **TGA…**, then pick a folder. Each texture is saved at full size with the same folders it has in the archive, so textures with the same name don't overwrite each other. Transparency (or whatever the texture keeps in its alpha channel, such as a shine mask) is kept.
 - **A model with what it uses:** with **Include textures and materials of models** on (under **Extracting**, on by default), **Extract Selected** also brings out the textures of the selected models, their material files (`.bgsm`, `.bgem`, `.mat`) and the textures those name, and Starfield's `.mesh` files. They're looked for in the open archives, then in the other archives of the game's folder, and keep their folders, so the result works as a mod. **Extract All** isn't affected.
-- **Export models as OBJ or FBX:** right-click one or more `.nif` files (or a folder of them) and choose **Export as OBJ…** or **Export as FBX…**, then pick a folder. Each model is written with its textures as PNG files in a `textures` folder next to it, already connected to its materials (colour, normal map, and the alpha of see-through parts), so it opens textured in Blender, 3ds Max, Maya and other 3D programs. Each part of the model becomes its own object. FBX files come in at the model's real size; OBJ files keep the game's units, like NifSkope's. Models from every game from Morrowind to Starfield can be exported, from an archive or from a project.
+- **Export models as OBJ or FBX:** right-click one or more `.nif` files (or a folder of them) and choose **Export › OBJ…** or **Export › FBX…**, then pick a folder. Each model is written with its textures as PNG files in a `textures` folder next to it, already connected to its materials (colour, normal map, and the alpha of see-through parts), so it opens textured in Blender, 3ds Max, Maya and other 3D programs. Each part of the model becomes its own object. FBX files come in at the model's real size; OBJ files keep the game's units, like NifSkope's. Models from every game from Morrowind to Starfield can be exported, from an archive or from a project.
 - Extraction uses all your CPU cores in the background. The progress bar at the bottom shows how far along it is, and **Cancel** (or **Esc**) stops it.
 
 **Safe mode for damaged archives.** If extracting an archive makes the app close, turn on **Safe mode for damaged archives** under **Extracting** on the right, then try again. BAM then extracts in separate helper programs, so a broken file can't take the app down: everything else still comes out, and the broken files are counted as failed. It's a little slower and its error messages are less detailed, so leave it off for normal use.
@@ -191,7 +204,7 @@ In an archive the tags only show what the names say. In a project, if a type is 
 | Extract `.ba2` (Fallout 4, Fallout 76, Starfield) | ✔ | ✔ | ✔ |
 | Create archives | ✔ `.bsa` and `.ba2` | — | `.ba2` only |
 | One app for every game | ✔ | ✔ | Separate editions per game |
-| Finds your installed games | ✔ | — | — |
+| Finds your installed games (Steam and GOG) | ✔ | — | — |
 | Texture and model previews | ✔ | — | — |
 | Extract a model with its textures and materials | ✔ | — | — |
 | Export models to OBJ / FBX with their textures | ✔ | — | — |
@@ -234,7 +247,7 @@ If extracting a particular archive keeps closing the app, turn on **Safe mode fo
 | Alt + double click a folder | Open it and every folder inside it (do it again to close them all) |
 | `*` on the numeric keypad | Open the selected folder and every folder inside it |
 
-The theme button at the top switches between dark and light. Until you use it, BAM follows your Windows setting.
+The theme button at the top switches between dark and light, and BAM remembers your choice. Until you use it, or when you switch back to the look Windows uses, BAM follows your Windows setting.
 
 ## Command line
 

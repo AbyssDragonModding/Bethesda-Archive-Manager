@@ -171,6 +171,8 @@ fn void on_action(Id sender, ZString action, void* user_data)
 		case "job.cancel": dispatch({ .kind = CANCEL_JOB });
 		case "view.theme": dispatch({ .kind = TOGGLE_THEME });
 		case "help.logs": dispatch({ .kind = SHOW_LOGS });
+		case "game.add": dispatch({ .kind = ADD_GAME });
+		case "game.detect": dispatch({ .kind = AUTO_DETECT });
 		case "build.target": dispatch({ .kind = SET_TARGET, .index = view.target.get_selected() });
 		case "build.level": dispatch({ .kind = SET_LEVEL, .index = view.level.get_selected() });
 		case "build.retain": dispatch({ .kind = SET_RETAIN, .value = view.opt_retain.is_checked() ? 1 : 0 });
@@ -212,6 +214,7 @@ fn void on_tick(Id timer, void* user_data)
 	dispatch({ .kind = TICK });
 	ui_phase_enter(PHASE_PREFETCH);
 	prefetch_hovered();
+	open_pending_game_picker();
 	ui_phase_leave(outer);
 }
 
@@ -335,7 +338,12 @@ fn void View.render(&self, Model* m)
 			raven::look_set(m.dark ? Look.NATIVE_DARK : Look.NATIVE_LIGHT);
 			tint_game_headers();
 		}
-		if (dirty & DIRTY_GAMES) render_game_list(m);
+		if (dirty & DIRTY_GAME_LIST)
+		{
+			rebuild_game_list(self.games, &m.games);
+			tint_game_headers();
+		}
+		if (dirty & (DIRTY_GAMES | DIRTY_GAME_LIST)) render_game_list(m);
 		if (dirty & DIRTY_TREE) render_tree(self.tree, m);
 		if (dirty & DIRTY_TREE || (dirty & DIRTY_PROJECT && m.mode == PROJECT)) self.render_header(m);
 		if (dirty & DIRTY_SELECTION) render_tree_selection(self.tree, m);
@@ -501,11 +509,11 @@ fn void View.render_status(&self, Model* m)
 	{
 		DetectedGame*? g = m.game_of_archive(m.open[0].file_path);
 		game = "Archive opened from disk";
-		if (try g) game = string::tformat("Game: %s", g.def.title);
+		if (try g) game = string::tformat("Game: %s", g.label());
 	}
 	else if (m.games.len())
 	{
-		game = m.games.len() == 1 ? string::tformat("Game detected: %s", m.games[0].def.title) : string::tformat("%d games detected", m.games.len());
+		game = m.games.len() == 1 ? string::tformat("Game: %s", m.games[0].label()) : string::tformat("%d games", m.games.len());
 	}
 	self.status_game.set_text(game.zstr_tcopy());
 	if (m.mode == EMPTY)

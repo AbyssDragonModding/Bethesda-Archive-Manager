@@ -9,6 +9,7 @@
                  workflow and rewritten after each update. A build without it
                  (a developer build) is never updated.
    launcher.ini  the launcher's settings.
+   settings.toml the app's settings (src/core/settings.c3).
    .update\      staging and backup folders while an update runs; removed by
                  the next start of the launcher (a running exe or a loaded DLL
                  moved there can only be deleted once its process has ended).
@@ -24,6 +25,7 @@ const String APP_EXE = "Bethesda-Archive-Manager.exe";
 const String LAUNCHER_EXE = "Bethesda-Archive-Manager-Launcher.exe";
 const String VERSION_FILE = "version.txt";
 const String SETTINGS_FILE = "launcher.ini";
+const String APP_SETTINGS_FILE = "settings.toml";
 const String WORK_DIR = ".update";
 <* Files a release zip must hold to be installed (the launcher is optional: releases before it had none). *>
 const String[] REQUIRED_FILES = { APP_EXE, "raven.dll" };
@@ -320,7 +322,7 @@ fn void? install(String zip_path, String dir, String tag) => @pool()
 			String name = e.name.tcopy();
 			foreach (&c : name) if (*c == '\\') *c = '/';
 			// files the launcher owns, never taken from a zip
-			if (name == WORK_DIR || name.starts_with(WORK_DIR +++ "/") || name == SETTINGS_FILE) continue;
+			if (name == WORK_DIR || name.starts_with(WORK_DIR +++ "/") || name == SETTINGS_FILE || name == APP_SETTINGS_FILE) continue;
 			names.push(name);
 		}
 	}

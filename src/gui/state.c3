@@ -11,7 +11,7 @@
 module bam::gui;
 import std::io, std::io::file, std::io::path, std::collections::list, std::os::env, std::math, std::time::clock;
 import raven;
-import bam::formats, bam::formats::dds, bam::core::detection, bam::core::project, bam::core::jobs;
+import bam::formats, bam::formats::dds, bam::core::detection, bam::core::settings, bam::core::project, bam::core::jobs;
 import bam::core::threading, bam::core::lru, bam::core::filetree, bam::diagnostics, bam::textures, bam::core::pattern, bam::meshes;
 
 const int DIRTY_GAMES = 1;
@@ -25,6 +25,7 @@ const int DIRTY_JOB = 128;
 const int DIRTY_SELECTION = 256; // the model chose the selection (Select All / None)
 const int DIRTY_INCLUDE = 512;   // project files were included / excluded
 const int DIRTY_TAGS = 1024;     // project textures were tagged
+const int DIRTY_GAME_LIST = 2048; // games were added or removed: the explorer is built again
 const int DIRTY_ALL = 0xFFFF;
 
 enum Mode : char
@@ -54,6 +55,7 @@ enum MsgKind : char
 	FILTER,
 	EXTRACT_SELECTED,
 	CONVERT_MODELS,     // value: a ModelFormat (the selected models to OBJ / FBX)
+	EXPORT_TEXTURES,    // value: a PictureFormat (the selected textures to PNG / BMP / TGA)
 	PREVIEW_MODELS,     // the selected models, together in the large preview
 	EXTRACT_ALL,
 	CANCEL_JOB,
@@ -77,6 +79,10 @@ enum MsgKind : char
 	TOGGLE_THEME,
 	SHOW_LOGS,
 	DROP_FILES,
+	ADD_GAME,           // asks for a folder, then which game is in it when that can't be told
+	ADD_GAME_AS,        // text: the folder; value: the GameId in it
+	REMOVE_GAME,        // index: the game to take off the list
+	AUTO_DETECT,        // looks for installed games again
 }
 
 struct Msg
@@ -107,8 +113,10 @@ struct Model
 {
 	int dirty;
 	Mode mode;
-	List{DetectedGame} games;
-	bool[16] expanded;
+	List{DetectedGame} games;     // detected and added by hand, installs of one game together
+	UserSettings settings;        // settings.toml beside the exe (settings_dir): theme and the game list
+	String settings_dir;
+	bool[64] expanded;
 	List{String} picked;          // archives selected in the explorer (paths of the games' lists)
 	LruCache{Archive*} archives;
 	LruCache{char[]} headers;     // first bytes of decompressed entries (DDS headers)
@@ -145,7 +153,7 @@ fn bool archive_in_use(Archive* a)
 {
 	foreach (b : busy_archives) if (a == b) return true;
 	foreach (b : model.open) if (a == b) return true;
-	return preview_pinned(a) || convert_pinned(a);
+	return preview_pinned(a) || convert_pinned(a) || picture_pinned(a);
 }
 
 fn void evict_archive(Archive* a)
@@ -191,14 +199,29 @@ fn void Model.init(&self, String exe)
 	self.focus = -1;
 	self.exe_path = exe;
 	self.extract_related = true;
-	self.dark = detection::system_prefers_dark() ?? true;
-	self.games = detection::detect_all(mem);
-	foreach (i, &g : self.games)
+	self.settings_dir = settings::folder(mem, exe);
+	self.settings = settings::load(mem, self.settings_dir);
+	switch (self.settings.theme)
 	{
-		if (i < self.expanded.len) self.expanded[i] = i == 0;
+		case SYSTEM: self.dark = detection::system_prefers_dark() ?? true;
+		case DARK: self.dark = true;
+		case LIGHT: self.dark = false;
+	}
+	self.theme_override = self.settings.theme != SYSTEM;
+	// the list in settings.toml; detection only the first time (no file yet) or when the user turned auto_detect on
+	self.games.init(mem);
+	detection::open_saved_games(mem, &self.games, self.settings.games.array_view());
+	if (!self.settings.exists || self.settings.auto_detect)
+	{
+		List{DetectedGame} found = detection::detect_all(mem);
+		if (detection::merge_games(&self.games, &found) || !self.settings.exists)
+		{
+			self.settings.add_games(&self.games);
+			self.save_settings();
+		}
 	}
 	self.project.options.target = self.games.len() ? self.games[0].def.default_target : SKYRIM_SE;
-	self.set_message("Ready. %d supported game(s) detected.", self.games.len());
+	self.set_message("Ready. %d %s in the list.", self.games.len(), self.games.len() == 1 ? "game" : "games");
 	self.dirty = DIRTY_ALL;
 }
 
@@ -454,6 +477,8 @@ fn void Model.update(&self, Msg msg)
 			}
 		case CONVERT_MODELS:
 			self.convert_models(msg.value == 1 ? FBX : OBJ);
+		case EXPORT_TEXTURES:
+			self.export_textures(PictureFormat::from_ordinal((int)msg.value));
 		case PREVIEW_MODELS:
 			self.preview_models();
 		case TOGGLE_INCLUDE:
@@ -542,7 +567,11 @@ fn void Model.update(&self, Msg msg)
 			self.extract_related = msg.value != 0;
 		case TOGGLE_THEME:
 			self.dark = !self.dark;
-			self.theme_override = true;
+			// back to the system's own look: follow the system again
+			bool system_dark = detection::system_prefers_dark() ?? !self.dark;
+			self.theme_override = system_dark != self.dark;
+			self.settings.theme = self.theme_override ? (self.dark ? ThemeMode.DARK : ThemeMode.LIGHT) : ThemeMode.SYSTEM;
+			self.save_settings();
 			self.dirty |= DIRTY_THEME;
 		case SHOW_LOGS:
 			@pool()
@@ -551,6 +580,148 @@ fn void Model.update(&self, Msg msg)
 			};
 		case DROP_FILES:
 			self.drop_files(msg.paths, (int)msg.index);
+		case ADD_GAME:
+			String? dir = ask_folder("Add a game: choose its install folder or its Data folder");
+			if (catch dir) break;
+			GameId? id = detection::identify_folder(dir);
+			if (try id)
+			{
+				self.add_game(id, dir);
+				break;
+			}
+			// the folder doesn't tell: the user does (the menu sends ADD_GAME_AS)
+			self.set_message("Which game is in %s? Pick it in the menu.", dir);
+			show_game_picker(dir);
+		case ADD_GAME_AS:
+			self.add_game(GameId::from_ordinal((int)msg.value), msg.text);
+		case REMOVE_GAME:
+			self.remove_game(msg.index);
+		case AUTO_DETECT:
+			self.auto_detect();
+	}
+}
+
+// ---------------------------------------------------------------- adding and removing games
+
+<* Adds the game in `folder` (its install or Data folder) to the explorer and to settings.toml.
+   A Steam or GOG folder keeps its store's logo; any other is marked as added. *>
+fn void Model.add_game(&self, GameId id, String folder)
+{
+	GameDef def = detection::def_of(id);
+	DetectedGame? g = detection::open_folder(mem, id, folder, MANUAL);
+	if (catch g)
+	{
+		self.set_message("No archives found in %s: choose the game's install folder or its %s folder.", folder, def.data_dir);
+		show_toast("No game archives in that folder", false);
+		return;
+	}
+	if (detection::is_listed(&self.games, g.data_dir))
+	{
+		self.set_message("%s in %s is already in the list.", def.title, g.install_dir);
+		show_toast("That game is already in the list", false);
+		g.free();
+		return;
+	}
+	if (self.games.len() >= self.expanded.len)
+	{
+		g.free();
+		self.set_message("The list is full: remove a game first.");
+		return;
+	}
+	Store store = detection::store_of(g.install_dir);
+	if (store != OTHER) g.store = store;
+	sz at = detection::insert_game(&self.games, g);
+	detection::mark_shared(&self.games);
+	// the explorer's entries after it move down one
+	for (sz i = self.expanded.len - 1; i > at; i--) self.expanded[i] = self.expanded[i - 1];
+	self.expanded[at] = true;
+	self.settings.add_game(id, g.store, g.data_dir);
+	self.save_settings();
+	self.set_message("%s added from %s.", def.title, folder);
+	self.dirty |= DIRTY_GAME_LIST | DIRTY_GAMES | DIRTY_STATUS;
+}
+
+<* Takes a game out of the explorer and settings.toml (its files stay where they
+   are). It stays out until its folder is added again or Auto Detect finds it. *>
+fn void Model.remove_game(&self, sz index)
+{
+	if (index >= self.games.len()) return;
+	DetectedGame* g = self.games.get_ref(index);
+	String title = g.def.title;
+	self.settings.remove_game(g.data_dir);
+	@pool()
+	{
+		// its archives leave the selection (those on show stay until closed)
+		for (sz i = self.picked.len(); i > 0; i--)
+		{
+			foreach (&a : g.archives)
+			{
+				if (a.path != self.picked[i - 1]) continue;
+				self.picked.remove_at(i - 1);
+				break;
+			}
+		}
+	};
+	g.free();
+	self.games.remove_at(index);
+	detection::mark_shared(&self.games);
+	for (sz i = index; i + 1 < self.expanded.len; i++) self.expanded[i] = self.expanded[i + 1];
+	self.save_settings();
+	self.set_message("%s removed from the list. Its files were not touched; + Add Game or Auto Detect brings it back.", title);
+	self.dirty |= DIRTY_GAME_LIST | DIRTY_GAMES | DIRTY_STATUS;
+}
+
+<* Looks for installed games again and adds those missing from the list (removed ones too). *>
+fn void Model.auto_detect(&self)
+{
+	List{DetectedGame} found = detection::detect_all(mem);
+	sz total = found.len();
+	int added;
+	@pool()
+	{
+		// which entries are open, by folder, so they stay open as games join the list
+		List{String} open;
+		open.init(tmem);
+		foreach (i, &g : self.games)
+		{
+			if (i < self.expanded.len && self.expanded[i]) open.push(detection::folder_key(g.data_dir));
+		}
+		added = detection::merge_games(&self.games, &found);
+		while (self.games.len() > self.expanded.len)
+		{
+			self.games.get_ref(self.games.len() - 1).free();
+			self.games.remove_at(self.games.len() - 1);
+		}
+		foreach (i, &g : self.games)
+		{
+			String key = detection::folder_key(g.data_dir);
+			self.expanded[i] = false;
+			foreach (k : open) if (k == key) self.expanded[i] = true;
+		}
+	};
+	self.settings.add_games(&self.games);
+	self.save_settings();
+	switch
+	{
+		case !total:
+			self.set_message("Auto Detect found no installed games. Use + Add Game to choose a game's folder.");
+		case !added:
+			self.set_message("Auto Detect found %d %s, all already in the list.", total, total == 1 ? "game" : "games");
+		default:
+			self.set_message("Auto Detect added %d %s to the list.", added, added == 1 ? "game" : "games");
+	}
+	@pool()
+	{
+		show_toast(added ? string::tformat("%d %s added", added, added == 1 ? "game" : "games") : "No new games found", added > 0);
+	};
+	self.dirty |= DIRTY_GAME_LIST | DIRTY_GAMES | DIRTY_STATUS;
+}
+
+fn void Model.save_settings(&self) @private
+{
+	if (catch err = self.settings.save(self.settings_dir))
+	{
+		self.fail(err, "settings.toml");
 	}
 }
 

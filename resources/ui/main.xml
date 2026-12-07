@@ -40,11 +40,15 @@
 			<Splitter Slot.Fill="1" MinPaneSize="180">
 				<!-- Left: game & archive explorer -->
 				<VBox Slot.Fill="1.4" Spacing="4" Slot.Padding="8">
-					<Label TextSize="12" Opacity="0.65">GAMES</Label>
+					<HBox Spacing="4">
+						<Label TextSize="12" Opacity="0.65" Slot.Fill="1" Slot.VAlign="Center">GAMES</Label>
+						<Button Name="btn_add_game" Text="+ Add Game…" Style="Flat" OnClicked="game.add" Slot.VAlign="Center" Tooltip="Game missing from the list? Choose its install folder or its Data folder. It stays in the list until you remove it (right-click its title)."/>
+						<Button Name="btn_detect_games" Text="Auto Detect" Style="Flat" OnClicked="game.detect" Slot.VAlign="Center" Tooltip="Look for installed Steam and GOG games again, and add those missing from the list (games you removed too)."/>
+					</HBox>
 					<ScrollBox Name="games_scroll" Slot.Fill="1">
 						<VBox Name="games" Spacing="2"/>
 					</ScrollBox>
-					<Label Name="games_hint" Wrap="true" Opacity="0.6" TextSize="12">Double-click an archive to open it (Ctrl / Shift + click selects several). Uninstalled games are hidden.</Label>
+					<Label Name="games_hint" Wrap="true" Opacity="0.6" TextSize="12">Double-click an archive to open it (Ctrl / Shift + click selects several). Right-click a game to remove it; Auto Detect looks for installed games again, + Add Game adds one by its folder.</Label>
 				</VBox>
 				<!-- Center: archive contents -->
 				<VBox Slot.Fill="3.0" Spacing="6" Slot.Padding="8">

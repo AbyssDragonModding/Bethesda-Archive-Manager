@@ -17,6 +17,10 @@ const char[] GAME_ENTRY_XML = $embed("../../resources/ui/game_entry.xml");
 const char[] ARCHIVE_ITEM_XML = $embed("../../resources/ui/archive_item.xml");
 const char[] NO_GAMES_XML = $embed("../../resources/ui/no_games.xml");
 const char[] ERROR_DIALOG_XML = $embed("../../resources/ui/error_dialog.xml");
+// the store a game was found in, beside its title (drawn in the text colour: they follow the theme)
+const char[] ICON_STEAM = $embed("../../resources/icons/store-steam.svg");
+const char[] ICON_GOG = $embed("../../resources/icons/store-gog.svg");
+const char[] ICON_STORE_FOLDER = $embed("../../resources/icons/store-folder.svg");
 
 <* Instantiates an XML template. *>
 fn Widget? load_template(char[] xml)
@@ -47,11 +51,52 @@ struct GameEntry
 }
 
 List{GameEntry} game_entries;
+Texture[Store::len] store_icons;
+bool store_icons_ready;
+
+<* The logo of the store a game was found in (OTHER and MANUAL: a folder). *>
+fn Texture store_icon(Store store) @private
+{
+	if (!store_icons_ready)
+	{
+		store_icons_ready = true;
+		char[][Store::len] svgs = { ICON_STEAM, ICON_GOG, ICON_STORE_FOLDER, ICON_STORE_FOLDER };
+		foreach (i, svg : svgs) store_icons[i] = raven::texture_create_from_svg((ZString)svg.ptr, svg.len, 0) ?? (Texture)raven::INVALID_ID;
+	}
+	return store_icons[store.ordinal];
+}
+
+fn String store_tooltip(DetectedGame* g) @private
+{
+	switch (g.store)
+	{
+		case STEAM: return "Found in your Steam library";
+		case GOG: return "Installed from GOG";
+		case OTHER: return "Found in a games folder";
+		case MANUAL: return "Added by you. Right-click the title to remove it.";
+	}
+}
+
+<* Builds the explorer again after games were added or removed. *>
+fn void rebuild_game_list(Panel parent, List{DetectedGame}* games)
+{
+	foreach (&e : game_entries)
+	{
+		if (e.filter_text.len) free(e.filter_text.ptr);
+		e.archive_buttons.free();
+	}
+	game_entries.clear();
+	anchor_game = -1;
+	anchor_archive = -1;
+	hover_button = raven::INVALID_ID;
+	parent.clear_children();
+	if (catch err = build_game_list(parent, games)) diagnostics::log_error(err, "game list template");
+}
 
 <* Builds one entry per detected game (game_entry.xml) into `parent`. *>
 fn void? build_game_list(Panel parent, List{DetectedGame}* games)
 {
-	game_entries.init(mem);
+	if (!game_entries.allocator) game_entries.init(mem);
 	if (!games.len())
 	{
 		parent.add_child(load_template(NO_GAMES_XML)!);
@@ -70,6 +115,9 @@ fn void? build_game_list(Panel parent, List{DetectedGame}* games)
 		e.no_match = child(e.root, "no_match", Label);
 		e.filter.set_changed_callback(&on_archive_filter, null);
 		e.filter.set_event_callback(&archive_filter_event, null);
+		e.title.set_event_callback(&game_title_event, null);
+		raven::Image logo = child(e.root, "store", raven::Image);
+		logo.set_texture(store_icon(g.store));
 		Border badge = child(e.root, "badge", Border);
 		badge.set_background(g.def.color[0], g.def.color[1], g.def.color[2], 1.0f);
 		Texture? icon = game_icon(g);
@@ -84,7 +132,9 @@ fn void? build_game_list(Panel parent, List{DetectedGame}* games)
 		{
 			child(e.root, "initials", Label).set_text(g.def.badge.zstr_tcopy());
 			e.count.set_text(string::tformat_zstr("%d", g.archives.len()));
-			e.title.set_tooltip(string::tformat_zstr("%s\nInstalled in %s\nClick to show or hide its archives.", g.def.title, g.data_dir));
+			logo.set_tooltip(store_tooltip(g).zstr_tcopy());
+			e.title.set_tooltip(string::tformat_zstr("%s\n%s\nInstalled in %s\nClick to show or hide its archives. Right-click for more.",
+				g.def.title, store_tooltip(g), g.data_dir));
 			foreach (&a : g.archives)
 			{
 				Button b = (Button)load_template(ARCHIVE_ITEM_XML)!;
@@ -124,11 +174,155 @@ const int GAME_ICON_SIZE = 64;  // pixels read from the executable (shown at 30 
 fn Texture? game_icon(DetectedGame* g)
 {
 	if (!g.exe_path.len) return platform::NO_ICON~;
+	// kept: the explorer is built again when games are added or removed
+	foreach (&c : game_icon_cache)
+	{
+		if (c.exe == g.exe_path) return c.texture;
+	}
 	@pool()
 	{
 		char[] rgba = platform::exe_icon(g.exe_path, GAME_ICON_SIZE, tmem)!;
-		return raven::texture_create_from_pixels(rgba.ptr, GAME_ICON_SIZE, GAME_ICON_SIZE);
+		Texture t = raven::texture_create_from_pixels(rgba.ptr, GAME_ICON_SIZE, GAME_ICON_SIZE)!;
+		if (!game_icon_cache.allocator) game_icon_cache.init(mem);
+		game_icon_cache.push({ g.exe_path.copy(mem), t });
+		return t;
 	};
+}
+
+struct GameIcon @private
+{
+	String exe;
+	Texture texture;
+}
+
+List{GameIcon} game_icon_cache @private;
+
+<* Right-click on a game's title: its menu. *>
+fn CInt game_title_event(Id widget, Event* event, void* user_data)
+{
+	if (event.type != EventType.MOUSE_DOWN || event.button != MouseButton.RIGHT) return raven::FALSE;
+	foreach (gi, &e : game_entries)
+	{
+		if (e.title != widget) continue;
+		show_game_menu(gi);
+		return raven::TRUE;
+	}
+	return raven::FALSE;
+}
+
+// ---------------------------------------------------------------- game menu, and the game picker of Add Game
+
+struct GameMenu @private
+{
+	Menu menu;
+	MenuItem folder;
+	MenuItem copy;
+	MenuItem remove;
+	sz game;
+}
+
+GameMenu game_menu @private;
+
+fn void show_game_menu(sz gi) @private
+{
+	GameMenu* m = &game_menu;
+	if (!m.menu)
+	{
+		m.menu = raven::menu_create();
+		m.folder = m.menu.add_item("Open Data Folder");
+		m.copy = m.menu.add_item("Copy Path");
+		m.menu.add_separator();
+		m.remove = m.menu.add_item("Remove from the List");
+		m.folder.set_clicked_callback(&game_menu_clicked, null);
+		m.copy.set_clicked_callback(&game_menu_clicked, null);
+		m.remove.set_clicked_callback(&game_menu_clicked, null);
+	}
+	m.game = gi;
+	m.remove.set_enabled(true);
+	m.remove.set_tooltip("Takes the game out of this list. Its files are not touched. + Add Game or Auto Detect brings it back.");
+	float x, y;
+	view.window.get_mouse_position(&x, &y);
+	m.menu.open(view.window, x, y);
+}
+
+fn void game_menu_clicked(Id item, void* user_data) @private
+{
+	GameMenu* m = &game_menu;
+	if (m.game >= model.games.len()) return;
+	String dir = model.games[m.game].data_dir;
+	switch (item)
+	{
+		case m.folder:
+			@pool()
+			{
+				raven::action_fire(string::tformat_zstr("open:%s", dir), raven::INVALID_ID);
+			};
+		case m.copy:
+			@pool()
+			{
+				raven::clipboard_set_text(dir.zstr_tcopy());
+			};
+			show_toast("Path copied", true);
+		case m.remove:
+			dispatch({ .kind = REMOVE_GAME, .index = m.game });
+	}
+}
+
+struct GamePicker @private
+{
+	Menu menu;
+	MenuItem[GameId::len] items;
+	String folder;   // heap
+	bool pending;    // opens at the next tick
+}
+
+GamePicker game_picker @private;
+
+<*
+ Add Game, when the folder doesn't tell which game it holds: a menu of the
+ games, at the pointer. It opens at the next tick of the UI timer: opened
+ while the folder dialog is closing, the menu closes again at once.
+*>
+fn void show_game_picker(String folder)
+{
+	GamePicker* p = &game_picker;
+	if (p.folder.len) free(p.folder.ptr);
+	p.folder = folder.copy(mem);
+	p.pending = true;
+}
+
+fn void open_pending_game_picker()
+{
+	GamePicker* p = &game_picker;
+	if (!p.pending) return;
+	p.pending = false;
+	if (!p.menu)
+	{
+		p.menu = raven::menu_create();
+		p.menu.add_header("Which game is in this folder?");
+		foreach (i, def : detection::GAMES)
+		{
+			@pool()
+			{
+				p.items[i] = p.menu.add_item(def.title.zstr_tcopy());
+			};
+			p.items[i].set_clicked_callback(&game_picker_clicked, null);
+		}
+	}
+	float x, y;
+	view.window.get_mouse_position(&x, &y);
+	p.menu.open(view.window, x, y);
+}
+
+fn void game_picker_clicked(Id item, void* user_data) @private
+{
+	GamePicker* p = &game_picker;
+	foreach (i, it : p.items)
+	{
+		if (it != item) continue;
+		dispatch({ .kind = ADD_GAME_AS, .text = p.folder, .value = i });
+		return;
+	}
 }
 
 // the archive clicked last (Shift+click selects from it)
@@ -426,7 +620,7 @@ fn void render_game_list(Model* m)
 		DetectedGame* g = m.games.get_ref(gi);
 		@pool()
 		{
-			e.title.set_text(string::tformat_zstr("%s  %s", open ? "▾" : "▸", g.def.title));
+			e.title.set_text(string::tformat_zstr("%s  %s", open ? "▾" : "▸", g.label()));
 		};
 		sz shown = 0;
 		foreach (ai, b : e.archive_buttons)
@@ -687,26 +881,55 @@ fn void paint_pill(Painter* p, Font font, Id item, float right, float top, float
 
 // ---------------------------------------------------------------- project file menu (right click)
 
-// Four menus, made once: with or without the Tags submenu (textures selected),
-// with or without Preview All and Export as OBJ / FBX (models selected).
+// Eight menus, made once: with or without the Tags submenu (texture types),
+// Preview All (models selected), and the Export submenu's Models and
+// Textures parts.
 struct TreeMenu @private
 {
 	Menu menu;
 	MenuItem[TexTag::len] items;   // of the Tags submenu
 }
 
-TreeMenu[4] tree_menus @private;
+TreeMenu[8] tree_menus @private;
 
-<* Preview All, then Export as OBJ… / Export as FBX…. *>
-fn void add_convert_items(Menu menu) @private
+<*
+ Preview All (models selected), then the Export submenu: Models as OBJ or
+ FBX, Textures as PNG, BMP or TGA, as far as such files are selected.
+*>
+fn void add_export_items(Menu menu, bool models, bool textures) @private
 {
-	MenuItem all = menu.add_item("Preview All");
-	all.set_clicked_callback(&preview_all_menu_clicked, null);
-	menu.add_separator();
-	MenuItem obj = menu.add_item("Export as OBJ…");
-	obj.set_clicked_callback(&convert_menu_clicked, (void*)(uptr)ModelFormat.OBJ.ordinal);
-	MenuItem fbx = menu.add_item("Export as FBX…");
-	fbx.set_clicked_callback(&convert_menu_clicked, (void*)(uptr)ModelFormat.FBX.ordinal);
+	if (models)
+	{
+		MenuItem all = menu.add_item("Preview All");
+		all.set_clicked_callback(&preview_all_menu_clicked, null);
+	}
+	Menu sub = menu.add_menu("Export");
+	if (models)
+	{
+		sub.add_header("Models");
+		MenuItem obj = sub.add_item("OBJ…");
+		obj.set_clicked_callback(&convert_menu_clicked, (void*)(uptr)ModelFormat.OBJ.ordinal);
+		MenuItem fbx = sub.add_item("FBX…");
+		fbx.set_clicked_callback(&convert_menu_clicked, (void*)(uptr)ModelFormat.FBX.ordinal);
+	}
+	if (models && textures) sub.add_separator();
+	if (textures)
+	{
+		sub.add_header("Textures");
+		@pool()
+		{
+			foreach (f : PictureFormat::values)
+			{
+				MenuItem mi = sub.add_item(string::tformat_zstr("%s…", f.label()));
+				mi.set_clicked_callback(&texture_export_menu_clicked, (void*)(uptr)f.ordinal);
+			}
+		};
+	}
+}
+
+fn void texture_export_menu_clicked(Id item, void* user_data) @private
+{
+	dispatch({ .kind = EXPORT_TEXTURES, .value = (long)(uptr)user_data });
 }
 
 fn void preview_all_menu_clicked(Id item, void* user_data) @private
@@ -719,18 +942,18 @@ fn void convert_menu_clicked(Id item, void* user_data) @private
 	dispatch({ .kind = CONVERT_MODELS, .value = (long)(uptr)user_data });
 }
 
-fn TreeMenu* tree_menu(bool tags, bool models) @private
+fn TreeMenu* tree_menu(bool tags, bool models, bool textures) @private
 {
-	TreeMenu* t = &tree_menus[(tags ? 1 : 0) | (models ? 2 : 0)];
+	TreeMenu* t = &tree_menus[(tags ? 1 : 0) | (models ? 2 : 0) | (textures ? 4 : 0)];
 	if (t.menu) return t;
 	t.menu = raven::menu_create();
 	MenuItem folder = t.menu.add_item("New Folder…");
 	folder.set_shortcut_text("Ctrl+Shift+N");
 	folder.set_clicked_callback(&new_folder_menu_clicked, null);
 	t.menu.add_separator();
-	if (models)
+	if (models || textures)
 	{
-		add_convert_items(t.menu);
+		add_export_items(t.menu, models, textures);
 		t.menu.add_separator();
 	}
 	if (tags)
@@ -772,14 +995,15 @@ fn Menu tree_blank_menu() @private
 
 int menu_node @private;   // the item right-clicked; 0 for the empty space
 
-Menu archive_models_menu @private;   // right click on models in an archive
+Menu[4] archive_menus @private;   // right click on models and / or textures in an archive
 
-fn Menu archive_model_menu() @private
+fn Menu archive_export_menu(bool models, bool textures) @private
 {
-	if (archive_models_menu) return archive_models_menu;
-	archive_models_menu = raven::menu_create();
-	add_convert_items(archive_models_menu);
-	return archive_models_menu;
+	Menu* m = &archive_menus[(models ? 1 : 0) | (textures ? 2 : 0)];
+	if (*m) return *m;
+	*m = raven::menu_create();
+	add_export_items(*m, models, textures);
+	return *m;
 }
 
 <*
@@ -791,11 +1015,13 @@ fn void tree_context(Id tree, Id item, float x, float y, void* user_data) @priva
 {
 	if (model.mode == ARCHIVE)
 	{
-		// an archive: Preview All and Export as OBJ / FBX, when models are selected
+		// an archive: Preview All and Export, when models or textures are selected
 		int node = node_of(item);
 		if (node <= 0) return;
 		tree_selection_changed(tree, item, null);
-		if (model.has_selected_models()) archive_model_menu().open(view.window, x, y);
+		bool models = model.has_selected_models();
+		bool textures = model.has_selected_textures();
+		if (models || textures) archive_export_menu(models, textures).open(view.window, x, y);
 		return;
 	}
 	if (model.mode != PROJECT) return;
@@ -813,7 +1039,7 @@ fn void tree_context(Id tree, Id item, float x, float y, void* user_data) @priva
 	TexTag current;
 	bool mixed;
 	bool tags = model.selected_tag(&current, &mixed);
-	TreeMenu* t = tree_menu(tags, model.has_selected_models());
+	TreeMenu* t = tree_menu(tags, model.has_selected_models(), model.has_selected_textures());
 	if (tags) foreach (tag : TexTag::values) t.items[tag.ordinal].set_checked(!mixed && tag == current);
 	t.menu.open(view.window, x, y);
 }

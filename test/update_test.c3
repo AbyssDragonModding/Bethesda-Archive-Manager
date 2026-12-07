@@ -114,11 +114,12 @@ fn void install_replaces_files() @test => @pool()
 	put(dir, "Bethesda-Archive-Manager.exe", "old exe");
 	put(dir, "raven.dll", "old dll");
 	put(dir, "launcher.ini", "check_for_updates=false\n");
+	put(dir, "settings.toml", "theme = 'dark'\n");
 	put(dir, "keep.txt", "the user's");
 	update::write_installed_version(dir, "v1.0.0")!!;
 	String zip_path = string::tformat("%s.zip", dir);
-	make_zip(zip_path, { "Bethesda-Archive-Manager.exe", "raven.dll", "LICENSE", "docs/notes.txt", "launcher.ini" },
-		{ "new exe", "new dll", "license", "notes", "zip must not override settings" });
+	make_zip(zip_path, { "Bethesda-Archive-Manager.exe", "raven.dll", "LICENSE", "docs/notes.txt", "launcher.ini", "settings.toml" },
+		{ "new exe", "new dll", "license", "notes", "zip must not override settings", "nor the app's" });
 
 	update::install(zip_path, dir, "v1.1.0")!!;
 	assert(read(dir, "Bethesda-Archive-Manager.exe") == "new exe");
@@ -127,6 +128,7 @@ fn void install_replaces_files() @test => @pool()
 	assert(read(dir, "docs/notes.txt") == "notes");
 	assert(read(dir, "keep.txt") == "the user's", "files not in the zip stay");
 	assert(read(dir, "launcher.ini") == "check_for_updates=false\n", "settings are kept");
+	assert(read(dir, "settings.toml") == "theme = 'dark'\n", "the app's settings too");
 	assert(update::read_installed_version(tmem, dir)!! == "v1.1.0");
 	update::cleanup(dir);
 	assert(!path::exists(path::tnew(dir)!!.tappend(".update")!!));

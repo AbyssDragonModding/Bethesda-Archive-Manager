@@ -1,11 +1,22 @@
 <*
- Automatic game path resolver.
+ Automatic game path resolver, and the games the user added by hand.
 
  Looks for each supported game in, in order:
-   1. the registry keys the installers write (Windows)
+   1. the registry keys the installers write (Windows): Bethesda's, then
+      GOG's (GOG.com\Games\<product id>)
    2. every Steam library (libraryfolders.vdf) — Windows, Linux (+ Flatpak), macOS
-   3. common default folders (GOG, Bethesda.net, Xbox)
+   3. the GOG folders (C:\GOG Games, GOG Galaxy\Games…), whose game folders
+      are recognised by the game's executable whatever they are called
+   4. common default folders (Bethesda.net, Xbox, C:\Games)
+ Every install found is listed, so a game owned on Steam and on GOG shows
+ twice; the store is worked out from the folder itself (store_of), not from
+ where it was found, since GOG installers also write Bethesda's key.
  Games that are not found are left out, so the UI only shows installed games.
+
+ Detection runs the first time BAM starts and when the user clicks Auto
+ Detect; the list is then kept in settings.toml (settings.c3) with the games
+ added by hand, so a game the user removed stays out of it.
+ open_folder tells an install folder from a Data folder.
 *>
 module bam::core::detection;
 import std::io, std::io::file, std::io::path, std::sort, std::collections::list, std::os::env;
@@ -24,6 +35,17 @@ enum GameId : char
 	STARFIELD,
 }
 
+<* Where an install came from; shown as a logo on the game's header. *>
+enum Store : char
+{
+	STEAM,
+	GOG,
+	OTHER,     // Bethesda.net, Xbox, a copied folder… found in a default folder
+	MANUAL,    // added by the user
+}
+
+const String[Store::len] STORE_NAMES = { "Steam", "GOG", "other", "added" };
+
 struct GameDef
 {
 	GameId id;
@@ -35,19 +57,34 @@ struct GameDef
 	float[3] color;        // badge tint, when the executable has no icon
 	Target default_target; // archive format of this game
 	String exe;            // the game's executable, relative to the install folder (its icon is the game's)
+	String[3] gog_ids;     // GOG product ids (registry keys of GOG Galaxy and the offline installers)
+	String marker;         // an archive only this game has (lower case): tells a folder without the exe apart
+	String short_title;    // in place of the title when the store is added to it ("" the title)
 }
 
+// GOG ids from gogdb.org: the game's own id first, then the package (edition) ids.
 const GameDef[*] GAMES = {
-	{ MORROWIND, "Morrowind", "MW", "Morrowind", { "Morrowind", "", "" }, "Data Files", { 0.55f, 0.42f, 0.25f }, MORROWIND, "Morrowind.exe" },
-	{ OBLIVION, "Oblivion", "OB", "Oblivion", { "Oblivion", "", "" }, "Data", { 0.35f, 0.55f, 0.30f }, OBLIVION, "Oblivion.exe" },
-	{ FALLOUT3, "Fallout 3", "F3", "Fallout3", { "Fallout 3 goty", "Fallout 3", "" }, "Data", { 0.45f, 0.55f, 0.20f }, FALLOUT3_SKYRIM_LE, "Fallout3.exe" },
-	{ FALLOUT_NV, "Fallout: New Vegas", "NV", "FalloutNV", { "Fallout New Vegas", "", "" }, "Data", { 0.75f, 0.50f, 0.20f }, FALLOUT3_SKYRIM_LE, "FalloutNV.exe" },
-	{ SKYRIM, "Skyrim", "SK", "Skyrim", { "Skyrim", "", "" }, "Data", { 0.40f, 0.48f, 0.60f }, FALLOUT3_SKYRIM_LE, "TESV.exe" },
-	{ SKYRIM_SE, "Skyrim Special Edition", "SE", "Skyrim Special Edition", { "Skyrim Special Edition", "Skyrim Anniversary Edition", "" }, "Data", { 0.30f, 0.50f, 0.75f }, SKYRIM_SE, "SkyrimSE.exe" },
-	{ FALLOUT4, "Fallout 4", "F4", "Fallout4", { "Fallout 4", "", "" }, "Data", { 0.20f, 0.60f, 0.80f }, FO4_GENERAL, "Fallout4.exe" },
-	{ FALLOUT76, "Fallout 76", "76", "Fallout76", { "Fallout76", "Fallout 76", "" }, "Data", { 0.85f, 0.65f, 0.15f }, FO4_GENERAL, "Fallout76.exe" },
-	{ STARFIELD, "Starfield", "SF", "Starfield", { "Starfield", "", "" }, "Data", { 0.60f, 0.45f, 0.80f }, STARFIELD_GENERAL, "Starfield.exe" },
+	{ MORROWIND, "Morrowind", "MW", "Morrowind", { "Morrowind", "", "" }, "Data Files", { 0.55f, 0.42f, 0.25f }, MORROWIND, "Morrowind.exe",
+		{ "1435828767", "1440163901", "1432185303" }, "morrowind.bsa", "" },
+	{ OBLIVION, "Oblivion", "OB", "Oblivion", { "Oblivion", "", "" }, "Data", { 0.35f, 0.55f, 0.30f }, OBLIVION, "Oblivion.exe",
+		{ "1458058109", "2038522517", "1242989820" }, "oblivion - meshes.bsa", "" },
+	{ FALLOUT3, "Fallout 3", "F3", "Fallout3", { "Fallout 3 goty", "Fallout 3", "" }, "Data", { 0.45f, 0.55f, 0.20f }, FALLOUT3_SKYRIM_LE, "Fallout3.exe",
+		{ "1454315831", "1248282609", "" }, "fallout - voices.bsa", "" },
+	{ FALLOUT_NV, "Fallout: New Vegas", "NV", "FalloutNV", { "Fallout New Vegas", "", "" }, "Data", { 0.75f, 0.50f, 0.20f }, FALLOUT3_SKYRIM_LE, "FalloutNV.exe",
+		{ "1454587428", "1312824873", "" }, "fallout - voices1.bsa", "New Vegas" },
+	{ SKYRIM, "Skyrim", "SK", "Skyrim", { "Skyrim", "", "" }, "Data", { 0.40f, 0.48f, 0.60f }, FALLOUT3_SKYRIM_LE, "TESV.exe",
+		{ "", "", "" }, "skyrim - meshes.bsa", "" },
+	{ SKYRIM_SE, "Skyrim Special Edition", "SE", "Skyrim Special Edition", { "Skyrim Special Edition", "Skyrim Anniversary Edition", "" }, "Data", { 0.30f, 0.50f, 0.75f }, SKYRIM_SE, "SkyrimSE.exe",
+		{ "1711230643", "1801825368", "" }, "skyrim - meshes0.bsa", "Skyrim SE" },
+	{ FALLOUT4, "Fallout 4", "F4", "Fallout4", { "Fallout 4", "", "" }, "Data", { 0.20f, 0.60f, 0.80f }, FO4_GENERAL, "Fallout4.exe",
+		{ "1998527297", "", "" }, "fallout4 - meshes.ba2", "" },
+	{ FALLOUT76, "Fallout 76", "76", "Fallout76", { "Fallout76", "Fallout 76", "" }, "Data", { 0.85f, 0.65f, 0.15f }, FO4_GENERAL, "Fallout76.exe",
+		{ "", "", "" }, "seventysix - meshes.ba2", "" },
+	{ STARFIELD, "Starfield", "SF", "Starfield", { "Starfield", "", "" }, "Data", { 0.60f, 0.45f, 0.80f }, STARFIELD_GENERAL, "Starfield.exe",
+		{ "", "", "" }, "starfield - meshes01.ba2", "" },
 };
+
+fn GameDef def_of(GameId id) => GAMES[id.ordinal];
 
 struct ArchiveRef
 {
@@ -59,10 +96,33 @@ struct ArchiveRef
 struct DetectedGame
 {
 	GameDef def;
+	Store store;
+	bool shared;           // another install of the same game is listed: the title says which store
 	String install_dir;
 	String data_dir;
 	String exe_path;       // "" when the executable is not there
 	List{ArchiveRef} archives;
+}
+
+<* "Skyrim Special Edition", or "Skyrim SE (GOG)" when it is installed more than once (tmem). *>
+fn String DetectedGame.label(&self)
+{
+	if (!self.shared) return self.def.title;
+	String title = self.def.short_title.len ? self.def.short_title : self.def.title;
+	return string::tformat("%s (%s)", title, STORE_NAMES[self.store.ordinal]);
+}
+
+fn void DetectedGame.free(&self)
+{
+	free(self.install_dir.ptr);
+	free(self.data_dir.ptr);
+	if (self.exe_path.len) free(self.exe_path.ptr);
+	foreach (a : self.archives)
+	{
+		free(a.name.ptr);
+		free(a.path.ptr);
+	}
+	self.archives.free();
 }
 
 <* Every installed game, with the archives of its Data folder. *>
@@ -73,22 +133,132 @@ fn List{DetectedGame} detect_all(Allocator allocator)
 	@pool()
 	{
 		List{String} libraries = steam_libraries();
+		List{String} gog = gog_folders();
 		foreach (def : GAMES)
 		{
-			String? dir = locate(def, libraries);
-			if (catch dir) continue;
-			String data = formats::path_join(allocator, dir, def.data_dir);
-			if (!file::is_dir(data)) continue;
-			DetectedGame g = { .def = def, .install_dir = dir.copy(allocator), .data_dir = data };
-			String exe = formats::path_join(tmem, dir, def.exe);
-			if (file::exists(exe)) g.exe_path = exe.copy(allocator);
-			g.archives.init(allocator);
-			list_archives(allocator, data, &g.archives);
-			if (!g.archives.len()) continue;
-			found.push(g);
+			List{String} dirs;
+			dirs.tinit();
+			locate_all(def, libraries, gog, &dirs);
+			// installs of one game in a steady order: Steam, GOG, then the others
+			sz first = found.len();
+			foreach (dir : dirs)
+			{
+				DetectedGame? g = open_install(allocator, def.id, dir, store_of(dir));
+				if (catch g) continue;
+				sz at = found.len();
+				while (at > first && found[at - 1].store.ordinal > g.store.ordinal) at--;
+				found.insert_at(at, g);
+			}
 		}
 	};
+	mark_shared(&found);
 	return found;
+}
+
+<*
+ The game in `dir` (its install folder), with the archives of its Data folder.
+ Fails when the Data folder holds no archive.
+*>
+fn DetectedGame? open_install(Allocator allocator, GameId id, String dir, Store store)
+{
+	GameDef def = def_of(id);
+	@pool()
+	{
+		return open_dirs(allocator, def, dir, formats::path_join(tmem, dir, def.data_dir), store);
+	};
+}
+
+<*
+ The game in a folder the user picked: its install folder (it holds the
+ Data folder), else the folder of the archives itself (the Data folder,
+ whatever it is called), whose parent is taken as the install folder.
+*>
+fn DetectedGame? open_folder(Allocator allocator, GameId id, String folder, Store store)
+{
+	DetectedGame? g = open_install(allocator, id, folder, store);
+	if (try g) return g;
+	String parent = parent_dir(folder);
+	return open_dirs(allocator, def_of(id), parent.len ? parent : folder, folder, store);
+}
+
+fn DetectedGame? open_dirs(Allocator allocator, GameDef def, String dir, String data, Store store) @private
+{
+	@pool()
+	{
+		if (!file::is_dir(data)) return io::FILE_NOT_FOUND~;
+		List{ArchiveRef} archives;
+		archives.init(allocator);
+		list_archives(allocator, data, &archives);
+		if (!archives.len())
+		{
+			archives.free();
+			return io::FILE_NOT_FOUND~;
+		}
+		DetectedGame g = { .def = def, .store = store, .install_dir = dir.copy(allocator), .data_dir = data.copy(allocator), .archives = archives };
+		String exe = formats::path_join(tmem, dir, def.exe);
+		if (file::exists(exe)) g.exe_path = exe.copy(allocator);
+		return g;
+	};
+}
+
+<* Flags the games listed more than once, so their titles name the store. *>
+fn void mark_shared(List{DetectedGame}* games)
+{
+	foreach (&g : *games)
+	{
+		g.shared = false;
+		foreach (&o : *games)
+		{
+			if (o != g && o.def.id == g.def.id) g.shared = true;
+		}
+	}
+}
+
+<* Is the game whose archives are in `data_dir` already in the list? *>
+fn bool is_listed(List{DetectedGame}* games, String data_dir)
+{
+	@pool()
+	{
+		String key = folder_key(data_dir);
+		foreach (&g : *games)
+		{
+			if (folder_key(g.data_dir) == key) return true;
+		}
+	};
+	return false;
+}
+
+<* A folder in a form that compares equal however it was spelt (tmem): lower case, \, no trailing separator. *>
+fn String folder_key(String dir)
+{
+	String n = formats::normalize_path(tmem, dir);
+	while (n.len > 0 && n[^1] == '\\') n = n[:n.len - 1];
+	return n;
+}
+
+<*
+ The store of an install, from the folder itself: GOG installs carry
+ goggame-<id>.* files (goggame-<id>.info.download while Galaxy is still
+ installing) or sit in GOG's own folders; Steam ones sit in a steamapps folder.
+*>
+fn Store store_of(String dir)
+{
+	@pool()
+	{
+		Path? where = path::tnew(dir);
+		PathList? entries = path::ls(tmem, where, no_dirs: true);
+		if (try entries)
+		{
+			foreach (p : entries)
+			{
+				if (p.basename().to_lower_tcopy().starts_with("goggame-")) return GOG;
+			}
+		}
+		String key = folder_key(dir);
+		if (key.contains("\\steamapps\\")) return STEAM;
+		if (key.contains("\\gog galaxy\\games\\") || key.contains("\\gog games\\")) return GOG;
+	};
+	return OTHER;
 }
 
 <* The .bsa / .ba2 files directly inside a folder, sorted by name. *>
@@ -96,7 +266,9 @@ fn void list_archives(Allocator allocator, String dir, List{ArchiveRef}* out)
 {
 	@pool()
 	{
-		PathList? entries = path::ls(tmem, path::tnew(dir)!!, no_dirs: true);
+		Path? where = path::tnew(dir);
+		if (catch where) return;
+		PathList? entries = path::ls(tmem, where, no_dirs: true);
 		if (catch entries) return;
 		foreach (p : entries)
 		{
@@ -122,13 +294,20 @@ fn int compare_names(String a, String b)
 	return a.len < b.len ? -1 : (a.len > b.len ? 1 : 0);
 }
 
-fn String? locate(GameDef def, List{String} libraries) @private
+<* Every folder `def` may be installed in (tmem), without repeats. *>
+fn void locate_all(GameDef def, List{String} libraries, List{String} gog, List{String}* out) @private
 {
 	$if env::WIN32:
 		if (def.registry.len)
 		{
 			String? reg = registry_install_path(def.registry);
-			if (try reg && file::is_dir(reg)) return reg;
+			if (try reg && file::is_dir(reg)) add_unique(out, reg);
+		}
+		foreach (id : def.gog_ids)
+		{
+			if (!id.len) continue;
+			String? reg = gog_install_path(id);
+			if (try reg && file::is_dir(reg)) add_unique(out, reg);
 		}
 	$endif
 	foreach (lib : libraries)
@@ -137,8 +316,13 @@ fn String? locate(GameDef def, List{String} libraries) @private
 		{
 			if (!d.len) continue;
 			String candidate = formats::path_join(tmem, lib, string::tformat("steamapps/common/%s", d));
-			if (file::is_dir(candidate)) return candidate;
+			if (file::is_dir(candidate)) add_unique(out, candidate);
 		}
+	}
+	// GOG names its folders after the edition ("Fallout 4 GOTY"): the exe tells
+	foreach (dir : gog)
+	{
+		if (has_file(dir, def.exe)) add_unique(out, dir);
 	}
 	foreach (root : default_roots())
 	{
@@ -146,10 +330,64 @@ fn String? locate(GameDef def, List{String} libraries) @private
 		{
 			if (!d.len) continue;
 			String candidate = formats::path_join(tmem, root, d);
-			if (file::is_dir(candidate)) return candidate;
+			if (file::is_dir(candidate)) add_unique(out, candidate);
 		}
 	}
-	return io::FILE_NOT_FOUND~;
+}
+
+fn bool has_file(String dir, String name) @private
+{
+	@pool()
+	{
+		return file::is_file(formats::path_join(tmem, dir, name));
+	};
+}
+
+<* The folders GOG installs games into (GOG Galaxy's and the offline installers' defaults). *>
+fn List{String} gog_roots() @private
+{
+	List{String} roots;
+	roots.tinit();
+	$if env::WIN32:
+		String? galaxy = registry_value("SOFTWARE\\WOW6432Node\\GOG.com\\GalaxyClient\\paths", "client", true);
+		if (try galaxy) roots.push(formats::path_join(tmem, galaxy, "Games"));
+		String[*] fixed = {
+			"C:/GOG Games", "D:/GOG Games", "E:/GOG Games",
+			"C:/Program Files (x86)/GOG Galaxy/Games", "C:/Program Files/GOG Galaxy/Games",
+		};
+		roots.push_all(&fixed);
+	$else
+		String home = env::tget_var("HOME") ?? "/";
+		roots.push(string::tformat("%s/GOG Games", home));
+		roots.push(string::tformat("%s/Games/Heroic", home));
+	$endif
+	return roots;
+}
+
+<* The game folders inside the GOG folders (tmem). *>
+fn List{String} gog_folders() @private
+{
+	List{String} dirs;
+	dirs.tinit();
+	foreach (root : gog_roots()) add_subfolders(root, &dirs);
+	return dirs;
+}
+
+<* Adds the folders directly inside `root` (tmem). *>
+fn void add_subfolders(String root, List{String}* out)
+{
+	if (!file::is_dir(root)) return;
+	Path? where = path::tnew(root);
+	if (catch where) return;
+	PathList? entries = path::ls(tmem, where);
+	if (catch entries) return;
+	foreach (p : entries)
+	{
+		String name = p.basename();
+		if (name == "." || name == "..") continue;
+		String full = formats::path_join(tmem, root, name);
+		if (file::is_dir(full)) add_unique(out, full);
+	}
 }
 
 fn List{String} default_roots() @private
@@ -158,16 +396,153 @@ fn List{String} default_roots() @private
 	roots.tinit();
 	$if env::WIN32:
 		String[*] fixed = {
-			"C:/GOG Games", "C:/Program Files (x86)/GOG Galaxy/Games", "C:/Program Files (x86)/Bethesda.net Launcher/games",
-			"C:/XboxGames", "C:/Games", "D:/Games", "D:/GOG Games",
+			"C:/Program Files (x86)/Bethesda.net Launcher/games", "C:/XboxGames", "C:/Games", "D:/Games",
 		};
 		roots.push_all(&fixed);
 	$else
 		String home = env::tget_var("HOME") ?? "/";
 		roots.push(string::tformat("%s/Games", home));
-		roots.push(string::tformat("%s/GOG Games", home));
 	$endif
 	return roots;
+}
+
+<* The registry key (under HKLM) GOG Galaxy and the GOG offline installers write for a product; its `path` is the install folder (tmem). *>
+fn String gog_registry_key(String product_id) => string::tformat("SOFTWARE\\WOW6432Node\\GOG.com\\Games\\%s", product_id);
+
+// ---------------------------------------------------------------- telling a folder's game
+
+<* The parent of a folder ("" at a root), in tmem when it trims a trailing separator. *>
+fn String parent_dir(String dir)
+{
+	while (dir.len > 1 && (dir[^1] == '/' || dir[^1] == '\\')) dir = dir[:dir.len - 1];
+	for (sz i = dir.len; i > 0; i--)
+	{
+		if (dir[i - 1] == '/' || dir[i - 1] == '\\') return i == 1 ? dir[:1] : dir[:i - 1];
+	}
+	return "";
+}
+
+<*
+ The install folder of `def` that `folder` stands for: the folder itself
+ when it holds the game's Data folder, else (the user picked the Data
+ folder) its parent.
+*>
+fn String install_dir_of(GameDef def, String folder)
+{
+	@pool()
+	{
+		if (file::is_dir(formats::path_join(tmem, folder, def.data_dir))) return folder;
+	};
+	String parent = parent_dir(folder);
+	return parent.len ? parent : folder;
+}
+
+<*
+ Which game is in `folder`, the install folder or its Data folder: by the
+ game's executable, else by an archive only that game has. Fails when
+ neither tells.
+*>
+fn GameId? identify_folder(String folder)
+{
+	String parent = parent_dir(folder);
+	foreach (def : GAMES)
+	{
+		if (has_file(folder, def.exe)) return def.id;
+	}
+	foreach (def : GAMES)
+	{
+		if (parent.len && has_file(parent, def.exe)) return def.id;
+	}
+	foreach (def : GAMES)
+	{
+		@pool()
+		{
+			if (has_file(folder, def.marker) || has_file(formats::path_join(tmem, folder, def.data_dir), def.marker)) return def.id;
+		};
+	}
+	return io::FILE_NOT_FOUND~;
+}
+
+// ---------------------------------------------------------------- the saved game list
+
+<* A game of the list as settings.toml keeps it. *>
+struct SavedGame
+{
+	GameId id;
+	Store store;
+	String dir;    // its Data folder (or, written by hand, its install folder)
+}
+
+<* Where BAM keeps its settings (created on demand): %LOCALAPPDATA%\BethesdaArchiveManager and the like. *>
+fn String settings_dir(Allocator allocator)
+{
+	String dir;
+	@pool()
+	{
+		$switch:
+			$case env::WIN32:
+				dir = formats::path_join(allocator, env::tget_var("LOCALAPPDATA") ?? ".", "BethesdaArchiveManager");
+			$case env::DARWIN:
+				dir = formats::path_join(allocator, env::tget_var("HOME") ?? ".", "Library/Application Support/BethesdaArchiveManager");
+			$default:
+				String base = env::tget_var("XDG_CONFIG_HOME") ?? string::tformat("%s/.config", env::tget_var("HOME") ?? ".");
+				dir = formats::path_join(allocator, base, "bethesda-archive-manager");
+		$endswitch
+	};
+	(void)path::mkdir(dir, true);
+	return dir;
+}
+
+<* Opens the games of the saved list that are not listed yet; those whose folder is gone or empty are skipped. *>
+fn void open_saved_games(Allocator allocator, List{DetectedGame}* games, SavedGame[] saved)
+{
+	foreach (m : saved)
+	{
+		DetectedGame? g = open_folder(allocator, m.id, m.dir, m.store);
+		if (catch g) continue;
+		if (is_listed(games, g.data_dir))
+		{
+			g.free();
+			continue;
+		}
+		insert_game(games, g);
+	}
+	mark_shared(games);
+}
+
+<* Moves the games of `found` (from detect_all) that are not listed yet into `games`; frees the rest. Returns how many were added. *>
+fn int merge_games(List{DetectedGame}* games, List{DetectedGame}* found)
+{
+	int added;
+	foreach (&g : *found)
+	{
+		if (is_listed(games, g.data_dir))
+		{
+			g.free();
+			continue;
+		}
+		insert_game(games, *g);
+		added++;
+	}
+	found.free();
+	mark_shared(games);
+	return added;
+}
+
+<* Puts a game after the others of its kind, so installs of one game sit together; returns its index. *>
+fn sz insert_game(List{DetectedGame}* games, DetectedGame g)
+{
+	sz at = games.len();
+	foreach (i, &o : *games)
+	{
+		if (o.def.id.ordinal > g.def.id.ordinal)
+		{
+			at = i;
+			break;
+		}
+	}
+	games.insert_at(at, g);
+	return at;
 }
 
 <* Every Steam library folder (the main install included). *>
@@ -216,10 +591,10 @@ fn List{String} steam_libraries() @private
 
 fn void add_unique(List{String}* list, String value) @private
 {
-	String norm = formats::normalize_path(tmem, value);
+	String norm = folder_key(value);
 	foreach (s : *list)
 	{
-		if (formats::normalize_path(tmem, s) == norm) return;
+		if (folder_key(s) == norm) return;
 	}
 	list.push(value);
 }
@@ -241,6 +616,12 @@ fn String? registry_install_path(String game) @private
 {
 	String key = string::tformat("SOFTWARE\\WOW6432Node\\Bethesda Softworks\\%s", game);
 	return registry_value(key, "Installed Path", true);
+}
+
+<* The folder GOG Galaxy or a GOG offline installer put a game in, by its product id. *>
+fn String? gog_install_path(String product_id) @private
+{
+	return registry_value(gog_registry_key(product_id), "path", true);
 }
 
 <* Windows "Apps use light theme" setting; true when the user picked dark mode. *>

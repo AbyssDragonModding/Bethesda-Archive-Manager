@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- GOG: the letters in a rounded box, a simple mark drawn for BAM, not the official artwork -->
+  <rect x="0.6" y="3.1" width="14.8" height="9.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.1"/>
+  <path fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" d="M4.37 6.16A1.35 2.4 0 1 0 4.84 8.33H3.60 M9.35 8a1.35 2.4 0 1 0 -2.7 0a1.35 2.4 0 1 0 2.7 0z M13.37 6.16A1.35 2.4 0 1 0 13.84 8.33H12.60"/>
+</svg>

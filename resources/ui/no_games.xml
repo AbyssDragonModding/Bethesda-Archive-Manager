@@ -1,3 +1,5 @@
-<!-- Shown in the explorer when no supported game is installed. -->
-<Label Wrap="true" Opacity="0.7">No supported game was found.
-Use Open Archive… or drop a .bsa / .ba2 on the window.</Label>
+<!-- Shown in the explorer when the game list is empty. -->
+<Label Wrap="true" Opacity="0.7">No games in the list.
+Click Auto Detect to look for installed games, + Add Game
+to choose a game's folder, or Open Archive…,
+or drop a .bsa / .ba2 on the window.</Label>

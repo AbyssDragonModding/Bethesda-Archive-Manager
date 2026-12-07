@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-07
+
+### Added
+
+- **GOG games are found.** Games installed with GOG Galaxy or GOG's offline installers now show up on the left, as Steam games always have: Morrowind, Oblivion, Fallout 3, Fallout: New Vegas, Skyrim Special Edition / Anniversary Edition and Fallout 4.
+- **Add a game by hand.** If a game isn't found, click **+ Add Game…** and choose its install folder or its Data folder. BAM recognises the game, or asks you which one it is. The game stays in the list until you right-click its name › **Remove from the List**.
+- **Where each game comes from.** A small Steam or GOG logo next to each game's name shows where it was found, and a folder for the ones you added. A game you own in both stores is listed twice, labelled **(Steam)** and **(GOG)**.
+- Right-click a game's name to open its Data folder or copy its path.
+- **Clear games from the list.** Right-click any game's name › **Remove from the List**, including games BAM found by itself. Its files aren't touched, and the game stays out of the list until you add it again with **+ Add Game…** or click **Auto Detect**.
+- **Auto Detect** button above the game list: looks for installed Steam and GOG games again and adds the ones missing from the list.
+- **Your settings are kept** in `settings.toml`, next to `Bethesda-Archive-Manager.exe`: your game list and the theme you picked. Updates leave it alone. BAM looks for installed games the first time it starts; after that it opens the list you've made, unless you set `auto_detect = true` in the file (it's off by default).
+- **Export textures as PNG, BMP or TGA.** Right-click textures (or a folder) › **Export** › **PNG…**, **BMP…** or **TGA…**. Each one is saved at full size in the folders it has in the archive, with its alpha channel when it uses one.
+
+### Changed
+
+- The theme you pick with the theme button is remembered the next time BAM starts. Switch back to the look your system uses and BAM follows the system again.
+- Model export moved into the same **Export** submenu of the right-click menu: **Export › OBJ…** and **Export › FBX…**.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
@@ -94,7 +112,8 @@ First release.
 - Create archives for any supported game, with projects to rebuild them in one click and optional texture optimisation while building.
 - New-folder keyboard shortcut in projects.
 
-[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.0...v1.1.1

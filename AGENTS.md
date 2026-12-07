@@ -129,6 +129,11 @@ c3c test                                                 # unit tests (test/), n
   a metre; Starfield metres). Checked by importing into Blender. Colour textures of
   opaque parts are written without alpha, because Blender's FBX importer turns any alpha
   into transparency.
+- **Texture export** (`src/gui/export_textures.c3`, right click › Export › Textures): the
+  selected `.dds` files decoded at full size (`decode_for_view` with `uint::max`) and
+  written by `encode_picture` (`src/textures/picture.c3`: PNG, BMP, TGA) under their
+  archive folders. The right-click menus build one **Export** submenu with Models and
+  Textures parts (`add_export_items` in `components.c3`).
 - **Projects** (`src/core/project.c3`): `.bamproj` build manifests that hold
   work-in-progress archives.
 
@@ -148,9 +153,34 @@ c3c test                                                 # unit tests (test/), n
 ```
 
 - **Left pane:** the games found through registry keys and default paths
-  (`src/core/detection.c3`). Games that aren't installed are hidden. Each game is a
-  collapsible header with the game's icon and title, and it opens to the stock archives
-  in its Data folder.
+  (`src/core/detection.c3`): Bethesda's and GOG's registry keys (`GOG.com\Games\<id>`,
+  ids from gogdb.org in `GameDef.gog_ids`), every Steam library, and the GOG folders,
+  whose game folders are recognised by the game's exe. Every install is listed;
+  `store_of` tells Steam from GOG by the folder itself (`goggame-*` files, `steamapps`),
+  and a game listed twice gets the store in its title (`DetectedGame.label`). Games that
+  aren't installed are hidden. Each game is a collapsible header with the game's icon,
+  title and store logo (`resources/icons/store-*.svg`, drawn in currentColor), and it
+  opens to the stock archives in its Data folder. Right-click a title for its menu.
+- **Games added by hand:** **+ Add Game…** (`ADD_GAME` / `ADD_GAME_AS` / `REMOVE_GAME`)
+  asks for a folder; `identify_folder` tells the game by its exe or a marker archive,
+  else a menu asks (`show_game_picker`). They are opened with `open_folder` (install
+  or Data folder). Any game can be removed (`REMOVE_GAME`); it stays out until it is
+  added again or **Auto Detect** (`AUTO_DETECT`, `Model.auto_detect`) finds it.
+  Adding, removing or detecting sets `DIRTY_GAME_LIST`, which builds the explorer
+  again (`rebuild_game_list`).
+- **The game list is saved:** detection (`detect_all`) runs only on the first start
+  (no settings.toml: `UserSettings.exists` false), on Auto Detect, and at every start
+  when the user sets `auto_detect = true` (off by default, so a list the user made is
+  left alone). It adds the games missing from the list (`merge_games`). Otherwise the list comes from settings.toml
+  (`open_saved_games`). An entry whose folder can't be opened is kept in the file but
+  not shown, so a game on an unplugged drive comes back with it.
+- **User settings** (`src/core/settings.c3`, `UserSettings` in `Model.settings`):
+  `settings.toml` beside the exe (`settings::folder`; `settings_dir()` only when the
+  exe's path is unknown; updates never replace it, `update.c3`) holds
+  `theme` (system / dark / light), `auto_detect` and `[[games]]` (game, store, Data
+  folder: `SavedGame`). A small TOML reader that skips what it doesn't know; the whole
+  file is rewritten on each change. The launcher's `launcher.ini` (`update.c3`) is
+  separate.
 - **Main pane:** a virtualized tree and table of paths, sizes and types. The checkboxes
   do two jobs: they pick files for extraction, and they pick files to include in an
   archive build. Double-clicking a texture or model opens the large preview dialog.
@@ -165,12 +195,12 @@ src/
 ├── gui/              state.c3 (Model, Msg, update), view.c3 (View, render),
 │                     components.c3 (custom widgets, dialogs), preview*.c3,
 │                     texture_dialog.c3, prefetch.c3, convert.c3 (model export),
-│                     preview_all.c3, view_cube.c3
+│                     preview_all.c3, view_cube.c3, export_textures.c3
 ├── core/             threading, jobs, cache (LRU), detection, project,
-│                     filetree, pattern (filters)
+│                     filetree, pattern (filters), settings (settings.toml)
 ├── formats/          archive.c3 (common Archive), bsa.c3, ba2.c3, builder.c3,
 │                     compression.c3, dds.c3, binary.c3
-├── textures/         BC codecs, image, resampling, presets, processing, PNG writing
+├── textures/         BC codecs, image, resampling, presets, processing, PNG / BMP / TGA writing
 ├── meshes/           NIF and Starfield models, materials, rasterizer, related files,
 │                     OBJ / FBX export
 ├── platform/         Win32 helpers: console/args, exe icons, shell drag-out

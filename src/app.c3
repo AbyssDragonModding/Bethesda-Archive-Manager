@@ -16,7 +16,7 @@
 *>
 module bam;
 import std::io, std::time, std::thread, std::collections::list;
-import bam::formats, bam::core::jobs, bam::core::threading, bam::core::detection, bam::core::project;
+import bam::formats, bam::core::jobs, bam::core::threading, bam::core::detection, bam::core::settings, bam::core::project;
 import bam::diagnostics, bam::gui, bam::platform, bam::textures, bam::meshes;
 import std::io::file, std::time::clock;
 import bam::formats::dds;
@@ -264,10 +264,19 @@ fn int run_cli(String[] args) @private
 			io::printfn("%s %dx%d", dds::format_name(info.dxgi), info.width, info.height);
 			return 0;
 		case "--games":
-			List{DetectedGame} games = detection::detect_all(mem);
+			// the list the app shows (settings.toml), with what detection finds when the app would look
+			UserSettings user = settings::load(mem, settings::folder(mem, args[0]));
+			List{DetectedGame} games;
+			games.init(mem);
+			detection::open_saved_games(mem, &games, user.games.array_view());
+			if (!user.exists || user.auto_detect)
+			{
+				List{DetectedGame} found = detection::detect_all(mem);
+				detection::merge_games(&games, &found);
+			}
 			foreach (&g : games)
 			{
-				io::printfn("%s  (%s)  %d archives", g.def.title, g.data_dir, g.archives.len());
+				io::printfn("%s  [%s]  (%s)  %d archives", g.def.title, detection::STORE_NAMES[g.store.ordinal], g.data_dir, g.archives.len());
 				foreach (&r : g.archives) io::printfn("    %s  %d MB", r.name, r.size / (1024 * 1024));
 			}
 			if (!games.len()) io::printn("No supported game found.");
