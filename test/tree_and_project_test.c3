@@ -131,7 +131,7 @@ fn void project_renames_and_removes_files() @test
 		assert(pr.rename("textures\\armor\\iron.dds", "Steel.dds", false)!! == 1);
 		StagedFile* f = &pr.files[2];   // sorted: iron_n.dds comes first
 		assert(f.path == "textures\\armor\\steel.dds");
-		assert(f.origin == "C:\\Mod\\textures\\armor\\iron.dds");
+		assert(f.origin == formats::path_join(tmem, "C:\\Mod", "textures\\armor\\iron.dds"), "joined with the system's separator");
 		assert(f.tag == NORMAL);
 
 		// a folder: every file below moves; a file added from elsewhere keeps its own location
@@ -209,5 +209,75 @@ fn void project_makes_empty_folders() @test
 		// Delete on a folder forgets it and the made folders below it
 		assert(pr.remove_folder("textures") == 1);
 		assert(pr.folders.len() == 1 && pr.folders[0] == "meshes");
+	};
+}
+
+fn void project_moves_items_between_folders() @test
+{
+	@pool()
+	{
+		String dir = formats::path_join(tmem, env::tget_var("TEMP") ?? ".", "bam_test_move");
+		Path p = path::tnew(dir)!!;
+		if (file::is_dir(dir)) path::rmtree(p)!!;
+		path::mkdir(formats::path_join(tmem, dir, "textures\\armor"), true)!!;
+		String iron = formats::path_join(tmem, dir, "textures\\armor\\iron.dds");
+		file::save(iron, "iron")!!;
+
+		Project pr;
+		pr.init();
+		defer pr.free();
+		pr.source = dir;
+		pr.files.push({ "meshes\\iron.nif", 1, true, "", AUTO });
+		pr.files.push({ "textures\\armor\\iron.dds", 2, true, "", NORMAL });
+		pr.files.push({ "textures\\armor\\iron_n.dds", 3, true, "D:\\Work\\n.dds", AUTO });
+		pr.files.push({ "textures\\other.dds", 4, true, "", AUTO });
+		pr.folders.push("textures\\armor\\empty");
+		pr.folders.push("decals");
+
+		// a file: a new path in the archive, its bytes still read from where they were, its tag kept
+		String[1] one = { "textures\\armor\\iron.dds" };
+		bool[1] file_flag = { false };
+		assert(pr.move(&one, &file_flag, "decals")!! == 1);
+		assert(pr.files.len() == 4, "moved, not copied");
+		assert(pr.files[0].path == "decals\\iron.dds");
+		assert(pr.files[0].origin == iron);
+		assert(pr.files[0].tag == NORMAL);
+		foreach (&f : pr.files) assert(f.path != "textures\\armor\\iron.dds", "gone from the old place");
+		assert(file::is_file(iron), "the file on disk stays where it is");
+
+		// dropped on the folder it is already in: nothing changes
+		String[1] same = { "decals\\iron.dds" };
+		assert(pr.move(&same, &file_flag, "decals")!! == 0);
+		assert(pr.files[0].path == "decals\\iron.dds");
+
+		// a folder can't go into itself or a folder below it
+		String[1] armor = { "textures\\armor" };
+		bool[1] folder_flag = { true };
+		assert(@catch(pr.move(&armor, &folder_flag, "textures\\armor")) == project::MOVE_INTO_ITSELF);
+		assert(@catch(pr.move(&armor, &folder_flag, "textures\\armor\\empty")) == project::MOVE_INTO_ITSELF);
+
+		// a folder takes its files and made folders along
+		assert(pr.move(&armor, &folder_flag, "")!! == 1);
+		assert(pr.files[0].path == "armor\\iron_n.dds");
+		assert(pr.files[0].origin == "D:\\Work\\n.dds");
+		assert(pr.folders[0] == "armor\\empty");
+
+		// a name already taken in the folder: nothing moves
+		pr.files.push({ "meshes\\other.dds", 5, true, "", AUTO });
+		String[2] two = { "textures\\other.dds", "meshes\\iron.nif" };
+		bool[2] two_flags = { false, false };
+		assert(@catch(pr.move(&two, &two_flags, "meshes")) == project::NAME_TAKEN);
+		assert(pr.files.len() == 5);
+
+		// several at once, into the root and into a made folder
+		String[2] many = { "meshes\\iron.nif", "textures\\other.dds" };
+		assert(pr.move(&many, &two_flags, "decals")!! == 2);
+		assert(pr.files.len() == 5);
+		assert(pr.files[1].path == "decals\\iron.dds");
+		assert(pr.files[2].path == "decals\\iron.nif");
+		assert(pr.files[3].path == "decals\\other.dds");
+		assert(pr.files[3].origin == formats::path_join(tmem, dir, "textures\\other.dds"));
+		assert(pr.dirty);
+		path::rmtree(p)!!;
 	};
 }

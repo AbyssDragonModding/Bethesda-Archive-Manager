@@ -6,7 +6,7 @@
    TES4 v105 : Skyrim SE / AE (LZ4 frame)
 *>
 module bam::formats::bsa;
-import std::io, std::collections::list, std::sort;
+import std::io, std::collections::list, std::sort, std::math;
 import bam::formats, bam::formats::bin, bam::formats::codec;
 
 const uint TES4_INCLUDE_DIR_NAMES = 0x1;
@@ -187,15 +187,29 @@ fn void? parse_tes4(Archive* a)
 	// file record blocks come first, then the names, in the same order
 	sz records_start = r.pos;
 	sz names_pos = records_start;
+	@pool()
 	{
+		// The loop below reads the start of every compressed (or name-embedding)
+		// file: ask for all those pages at once rather than fault them in one by one.
+		List{ulong} touched;
+		touched.init(tmem, math::min((sz)file_count, a.data.len / 16));
 		Reader scan = r;
 		for (uint f = 0; f < folder_count; f++)
 		{
 			if (flags & TES4_INCLUDE_DIR_NAMES) scan.bstring()!;
-			scan.skip((sz)counts[f] * 16)!;
+			for (uint i = 0; i < counts[f]; i++)
+			{
+				scan.u64()!;
+				uint raw_size = scan.u32()!;
+				uint offset = scan.u32()! & TES4_OFFSET_MASK;
+				bool compressed = default_compressed != ((raw_size & TES4_SIZE_TOGGLE) != 0);
+				if (compressed || embedded) touched.push(offset);
+			}
 		}
 		names_pos = scan.pos;
-	}
+		// an embedded name is a length byte and up to 255 bytes, then the size
+		formats::readahead(a.data, touched.array_view(), embedded ? 260 : 4);
+	};
 	Reader names = bin::reader(a.data);
 	if (has_names)
 	{

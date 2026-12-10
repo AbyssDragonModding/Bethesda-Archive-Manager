@@ -22,7 +22,7 @@
 *>
 module bam::meshes;
 import std::io, std::io::file, std::collections::list, std::collections::map, std::thread, std::sort, std::math;
-import bam::formats, bam::formats::dds, bam::textures, bam::core::detection;
+import bam::formats, bam::formats::dds, bam::textures, bam::core::detection, bam::platform;
 
 const uint TEXTURE_SIZE = 256;
 
@@ -561,8 +561,9 @@ fn char[]? find_file(String key, String data_dir, Archive* own)
 			if (try listed && file::is_file(listed)) return file::load(tmem, listed);
 			continue;
 		}
-		String loose = formats::path_join(tmem, dir, key);
-		if (file::is_file(loose)) return file::load(tmem, loose);
+		// Linux: the folder may say "Textures\Armor" where the key says "textures\armor"
+		String? loose = platform::find_nocase(tmem, dir, key);
+		if (try loose && file::is_file(loose)) return file::load(tmem, loose);
 	}
 
 	String archive;

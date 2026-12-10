@@ -27,15 +27,11 @@ excuse BAD_OPTION;
  The winmain attribute links the app as a Windows GUI program (no console window). On
  Windows the arguments are read again from the full command line, program
  name included, so that args[0] / args[1] mean the same everywhere (see
- platform::command_line_args).
+ platform::command_line_args). Everywhere args[0] becomes the exe's full path.
 *>
 fn int main(String[] args) @winmain
 {
-	$if env::WIN32:
-		return start(platform::command_line_args(mem));
-	$else
-		return start(args);
-	$endif
+	return start(platform::command_line_args(mem, args));
 }
 
 fn int start(String[] args) @private

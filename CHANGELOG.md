@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.2] - Unreleased
+
+### Added
+
+- **BAM runs on Linux and macOS.** Each release now has three downloads: `windows-x64` for Windows, `linux-x64` for Linux, and `macos` for Macs with Apple silicon or Intel. Opening, previewing, extracting and building archives work as on Windows, and the launcher keeps each one up to date with the download for its own system.
+  - **Linux** needs a recent distribution (glibc 2.43 or newer, such as Ubuntu 26.04 or Arch) and runs on X11 or Wayland (through XWayland).
+  - **Mac:** the zip holds the **Bethesda Archive Manager** app. The first time, right-click it › **Open**. Settings are kept in `~/Library/Application Support/BethesdaArchiveManager`.
+  - **Games are found** in every Steam library (games run with Proton included), and the games installed with Heroic or Lutris, or in Wine prefixes, CrossOver, Whisky and Bottles bottles.
+  - Each game shows the icon of its `.exe`, as on Windows.
+  - Dragging files out of the window to the file manager works on Windows only for now. On Linux and Mac, use **Extract Selected**.
+
+### Fixed
+
+- **Big compressed archives open much faster the first time.** Opening Skyrim SE's `Skyrim - Textures0.bsa` to `Textures8.bsa` together used to take many seconds when Windows hadn't read those files recently, for example after a restart. It now takes a fraction of a second. This helps every compressed BSA, from Oblivion to Skyrim SE.
+- **Huge file lists are quicker to show and filter.** With all of Starfield's mesh and texture archives open together (over 900,000 files), the file list now appears, and updates as you type in the filter, more than twice as fast.
+- **Dragging files inside a project moves them.** Dragging files or folders onto another folder in a project used to add a second copy and leave the originals where they were. Now they move to the new folder. This only changes where they go in the archive you build: your files on disk are never moved, renamed or deleted. Folders can now be dragged too, though not into themselves, and a drag that would clash with a name already in the folder does nothing. Dragging project files out to Explorer still copies them.
+
 ## [1.2.1] - 2026-12-07
 
 ### Added

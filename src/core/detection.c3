@@ -4,10 +4,16 @@
  Looks for each supported game in, in order:
    1. the registry keys the installers write (Windows): Bethesda's, then
       GOG's (GOG.com\Games\<product id>)
-   2. every Steam library (libraryfolders.vdf) — Windows, Linux (+ Flatpak), macOS
+   2. every Steam library (libraryfolders.vdf) — Windows, Linux (+ Flatpak,
+      Snap), macOS. Proton runs Steam's Windows games from the library itself.
    3. the GOG folders (C:\GOG Games, GOG Galaxy\Games…), whose game folders
-      are recognised by the game's executable whatever they are called
-   4. common default folders (Bethesda.net, Xbox, C:\Games)
+      are recognised by the game's executable whatever they are called.
+      Linux / macOS: also the games Heroic and Lutris installed (their
+      installed.json / game .yml files) and the GOG folders inside Wine
+      prefixes (~/.wine, Proton's compatdata, Heroic's, Lutris', CrossOver's
+      and Whisky's bottles).
+   4. common default folders (Bethesda.net, Xbox, C:\Games; ~/Games and the
+      same folders inside Wine prefixes)
  Every install found is listed, so a game owned on Steam and on GOG shows
  twice; the store is worked out from the folder itself (store_of), not from
  where it was found, since GOG installers also write Bethesda's key.
@@ -20,7 +26,7 @@
 *>
 module bam::core::detection;
 import std::io, std::io::file, std::io::path, std::sort, std::collections::list, std::os::env;
-import bam::formats;
+import bam::formats, bam::platform;
 
 enum GameId : char
 {
@@ -164,7 +170,9 @@ fn DetectedGame? open_install(Allocator allocator, GameId id, String dir, Store 
 	GameDef def = def_of(id);
 	@pool()
 	{
-		return open_dirs(allocator, def, dir, formats::path_join(tmem, dir, def.data_dir), store);
+		// Linux: "data" or "DATA" is the game's Data folder too
+		String data = platform::find_nocase(tmem, dir, def.data_dir) ?? formats::path_join(tmem, dir, def.data_dir);
+		return open_dirs(allocator, def, dir, data, store);
 	};
 }
 
@@ -195,8 +203,8 @@ fn DetectedGame? open_dirs(Allocator allocator, GameDef def, String dir, String 
 			return io::FILE_NOT_FOUND~;
 		}
 		DetectedGame g = { .def = def, .store = store, .install_dir = dir.copy(allocator), .data_dir = data.copy(allocator), .archives = archives };
-		String exe = formats::path_join(tmem, dir, def.exe);
-		if (file::exists(exe)) g.exe_path = exe.copy(allocator);
+		String? exe = platform::find_nocase(tmem, dir, def.exe);
+		if (try exe && file::is_file(exe)) g.exe_path = exe.copy(allocator);
 		return g;
 	};
 }
@@ -339,7 +347,9 @@ fn bool has_file(String dir, String name) @private
 {
 	@pool()
 	{
-		return file::is_file(formats::path_join(tmem, dir, name));
+		String? p = platform::find_nocase(tmem, dir, name);
+		if (catch p) return false;
+		return file::is_file(p);
 	};
 }
 
@@ -359,7 +369,15 @@ fn List{String} gog_roots() @private
 	$else
 		String home = env::tget_var("HOME") ?? "/";
 		roots.push(string::tformat("%s/GOG Games", home));
-		roots.push(string::tformat("%s/Games/Heroic", home));
+		roots.push(string::tformat("%s/Games/Heroic", home));   // Heroic's default
+		roots.push(string::tformat("%s/Games", home));          // Lutris' default (one folder per game)
+		// GOG Galaxy or a GOG installer run in Wine
+		foreach (c : wine_prefixes())
+		{
+			roots.push(formats::path_join(tmem, c, "GOG Games"));
+			roots.push(formats::path_join(tmem, c, "Program Files (x86)/GOG Galaxy/Games"));
+			roots.push(formats::path_join(tmem, c, "Program Files/GOG Galaxy/Games"));
+		}
 	$endif
 	return roots;
 }
@@ -370,6 +388,9 @@ fn List{String} gog_folders() @private
 	List{String} dirs;
 	dirs.tinit();
 	foreach (root : gog_roots()) add_subfolders(root, &dirs);
+	$if !env::WIN32:
+		launcher_installs(&dirs);
+	$endif
 	return dirs;
 }
 
@@ -402,6 +423,11 @@ fn List{String} default_roots() @private
 	$else
 		String home = env::tget_var("HOME") ?? "/";
 		roots.push(string::tformat("%s/Games", home));
+		foreach (c : wine_prefixes())
+		{
+			roots.push(formats::path_join(tmem, c, "Program Files (x86)/Bethesda.net Launcher/games"));
+			roots.push(formats::path_join(tmem, c, "Games"));
+		}
 	$endif
 	return roots;
 }
@@ -431,7 +457,8 @@ fn String install_dir_of(GameDef def, String folder)
 {
 	@pool()
 	{
-		if (file::is_dir(formats::path_join(tmem, folder, def.data_dir))) return folder;
+		String? data = platform::find_nocase(tmem, folder, def.data_dir);
+		if (try data && file::is_dir(data)) return folder;
 	};
 	String parent = parent_dir(folder);
 	return parent.len ? parent : folder;
@@ -457,7 +484,7 @@ fn GameId? identify_folder(String folder)
 	{
 		@pool()
 		{
-			if (has_file(folder, def.marker) || has_file(formats::path_join(tmem, folder, def.data_dir), def.marker)) return def.id;
+			if (has_file(folder, def.marker) || has_file(folder, string::tformat("%s/%s", def.data_dir, def.marker))) return def.id;
 		};
 	}
 	return io::FILE_NOT_FOUND~;
@@ -566,8 +593,14 @@ fn List{String} steam_libraries() @private
 		$else
 			roots.push(string::tformat("%s/.steam/steam", home));
 			roots.push(string::tformat("%s/.local/share/Steam", home));
-			roots.push(string::tformat("%s/.var/app/com.valvesoftware.Steam/.local/share/Steam", home));
+			roots.push(string::tformat("%s/.var/app/com.valvesoftware.Steam/.local/share/Steam", home));   // Flatpak
+			roots.push(string::tformat("%s/snap/steam/common/.local/share/Steam", home));                   // Snap
 		$endif
+		// Windows Steam installed in a Wine prefix (CrossOver, Lutris…)
+		foreach (c : wine_prefixes(false))
+		{
+			roots.push(formats::path_join(tmem, c, "Program Files (x86)/Steam"));
+		}
 	$endif
 	foreach (root : roots)
 	{
@@ -657,4 +690,196 @@ fn bool? system_prefers_dark()
 			return io::FILE_NOT_FOUND~;
 		$endif
 	};
+}
+
+// ---------------------------------------------------------------- Linux / macOS: Wine, Heroic, Lutris
+
+module bam::core::detection;
+import std::collections::list;
+
+<*
+ The string values of `"key": "..."` anywhere in a JSON text (tmem), escapes
+ undone. Enough for Heroic's and Legendary's installed.json, which hold one
+ "install_path" per game, without parsing (and rejecting) the whole file.
+*>
+fn List{String} json_string_values(String text, String key)
+{
+	List{String} out;
+	out.tinit();
+	String quoted = string::tformat("\"%s\"", key);
+	sz from = 0;
+	while (from < text.len)
+	{
+		sz? at = text[from..].index_of(quoted);
+		if (catch at) break;
+		sz i = from + at + quoted.len;
+		from = i;
+		while (i < text.len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n')) i++;
+		if (i >= text.len || text[i] != ':') continue;
+		i++;
+		while (i < text.len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n')) i++;
+		if (i >= text.len || text[i] != '"') continue;
+		i++;
+		DString v;
+		v.tinit();
+		while (i < text.len && text[i] != '"')
+		{
+			char c = text[i++];
+			if (c == '\\' && i < text.len)
+			{
+				char e = text[i++];
+				switch (e)
+				{
+					case 'n': v.append_char('\n');
+					case 't': v.append_char('\t');
+					default: v.append_char(e);   // \\ \/ \"
+				}
+				continue;
+			}
+			v.append_char(c);
+		}
+		from = i;
+		out.push(v.str_view());
+	}
+	return out;
+}
+
+<*
+ The values of `key:` lines in a YAML text (tmem), quotes taken off: enough
+ for the `exe:` and `prefix:` of Lutris' game files.
+*>
+fn List{String} yaml_values(String text, String key)
+{
+	List{String} out;
+	out.tinit();
+	String prefix = string::tformat("%s:", key);
+	foreach (line : text.tsplit("\n"))
+	{
+		String t = line.trim();
+		if (!t.starts_with(prefix)) continue;
+		String v = t[prefix.len..].trim();
+		if (v.len >= 2 && (v[0] == '"' || v[0] == '\'') && v[^1] == v[0]) v = v[1:v.len - 2];
+		if (v.len) out.push(v);
+	}
+	return out;
+}
+
+module bam::core::detection @feat(!WIN32);
+import std::io, std::io::file, std::io::path, std::collections::list, std::os::env;
+import bam::formats;
+
+<*
+ The drive_c folders of the Wine prefixes worth a look (tmem): ~/.wine,
+ $WINEPREFIX, Lutris' (one per game in ~/Games, or named in its game files),
+ Heroic's, Bottles', CrossOver's and Whisky's bottles and, `with_proton`,
+ Proton's (steamapps/compatdata/<id>/pfx, for games added to Steam by hand).
+*>
+fn List{String} wine_prefixes(bool with_proton = true) @private
+{
+	List{String} out;
+	out.tinit();
+	String home = env::tget_var("HOME") ?? "/";
+	add_prefix(&out, formats::path_join(tmem, home, ".wine"));
+	String? wine_prefix = env::tget_var("WINEPREFIX");
+	if (try wine_prefix && wine_prefix.len) add_prefix(&out, wine_prefix);
+	// folders whose subfolders are prefixes
+	List{String} parents;
+	parents.tinit();
+	parents.push(formats::path_join(tmem, home, "Games"));
+	parents.push(formats::path_join(tmem, home, "Games/Heroic/Prefixes"));
+	parents.push(formats::path_join(tmem, home, "Games/Heroic/Prefixes/default"));
+	$if env::DARWIN:
+		parents.push(formats::path_join(tmem, home, "Library/Application Support/CrossOver/Bottles"));
+		parents.push(formats::path_join(tmem, home, "Library/Containers/com.isaacmarovitz.Whisky/Bottles"));
+	$else
+		parents.push(formats::path_join(tmem, home, ".cxoffice"));   // CrossOver
+		parents.push(formats::path_join(tmem, home, ".local/share/bottles/bottles"));
+		parents.push(formats::path_join(tmem, home, ".var/app/com.usebottles.bottles/data/bottles/bottles"));
+	$endif
+	foreach (parent : parents)
+	{
+		List{String} subs;
+		subs.tinit();
+		add_subfolders(parent, &subs);
+		foreach (s : subs) add_prefix(&out, s);
+	}
+	foreach (p : lutris_values("prefix")) add_prefix(&out, p);
+	if (with_proton)
+	{
+		foreach (lib : steam_libraries())
+		{
+			List{String} subs;
+			subs.tinit();
+			add_subfolders(formats::path_join(tmem, lib, "steamapps/compatdata"), &subs);
+			foreach (s : subs) add_prefix(&out, formats::path_join(tmem, s, "pfx"));
+		}
+	}
+	return out;
+}
+
+fn void add_prefix(List{String}* out, String prefix) @private
+{
+	String c = formats::path_join(tmem, prefix, "drive_c");
+	if (file::is_dir(c)) add_unique(out, c);
+}
+
+<* The install folders Heroic (GOG; Epic through Legendary) and Lutris recorded, added to `dirs` (tmem). *>
+fn void launcher_installs(List{String}* dirs) @private
+{
+	String home = env::tget_var("HOME") ?? "/";
+	String[*] heroic = {
+		".config/heroic/gog_store/installed.json",
+		".var/app/com.heroicgameslauncher.hgl/config/heroic/gog_store/installed.json",
+		"Library/Application Support/heroic/gog_store/installed.json",
+		".config/legendary/installed.json",
+		".config/heroic/legendaryConfig/legendary/installed.json",
+		".var/app/com.heroicgameslauncher.hgl/config/heroic/legendaryConfig/legendary/installed.json",
+		"Library/Application Support/heroic/legendaryConfig/legendary/installed.json",
+	};
+	foreach (rel : heroic)
+	{
+		char[]? text = file::load_temp(formats::path_join(tmem, home, rel));
+		if (catch text) continue;
+		foreach (v : json_string_values((String)text, "install_path"))
+		{
+			if (file::is_dir(v)) add_unique(dirs, v);
+		}
+	}
+	foreach (exe : lutris_values("exe"))
+	{
+		if (!exe.starts_with("/")) continue;   // relative to a working folder we don't know
+		String dir = parent_dir(exe);
+		if (dir.len && file::is_dir(dir)) add_unique(dirs, dir);
+	}
+}
+
+<* The values of `key:` in Lutris' game files (tmem). *>
+fn List{String} lutris_values(String key) @private
+{
+	List{String} out;
+	out.tinit();
+	String home = env::tget_var("HOME") ?? "/";
+	String[*] folders = {
+		".config/lutris/games",
+		".local/share/lutris/games",
+		".var/app/net.lutris.Lutris/config/lutris/games",
+		".var/app/net.lutris.Lutris/data/lutris/games",
+	};
+	foreach (rel : folders)
+	{
+		String dir = formats::path_join(tmem, home, rel);
+		if (!file::is_dir(dir)) continue;
+		Path? where = path::tnew(dir);
+		if (catch where) continue;
+		PathList? entries = path::ls(tmem, where, no_dirs: true);
+		if (catch entries) continue;
+		foreach (p : entries)
+		{
+			if (!p.basename().ends_with(".yml")) continue;
+			char[]? text = file::load_temp(formats::path_join(tmem, dir, p.basename()));
+			if (catch text) continue;
+			out.push_all(yaml_values((String)text, key).array_view());
+		}
+	}
+	return out;
 }

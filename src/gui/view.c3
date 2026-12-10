@@ -225,7 +225,8 @@ fn void on_tick(Id timer, void* user_data)
 *>
 fn CInt on_drop(Id target, DropEvent* event, void* user_data)
 {
-	if (event.drag_type) return raven::FALSE;  // a drag of the tree, not files
+	// a drag of the tree, not files; the tree's own staged files only move within the tree
+	if (event.drag_type || is_own_drop(event)) return raven::FALSE;
 	if (event.phase != DropPhase.DROPPED) return raven::TRUE;  // the paths come with the drop
 	if (event.path_count <= 0) return raven::FALSE;
 	float x, y, w, h;
@@ -286,6 +287,10 @@ fn void? View.build(&self)
 	self.title_box.set_clipping(true);
 	self.title_fitted = -1;
 	self.codec_label = find(content, "codec_label", Label);
+	$if !env::WIN32:
+		// no drag out of the window here (Raven's Linux / macOS libraries lack it)
+		find(content, "tree_hint", Label).set_text("Ctrl / Shift + click selects several · drop files here to add them · right-click for more");
+	$endif
 	self.project_name = find(content, "project_name", TextInput);
 	self.project_source = find(content, "project_source", Label);
 	self.project_stats = find(content, "project_stats", Label);

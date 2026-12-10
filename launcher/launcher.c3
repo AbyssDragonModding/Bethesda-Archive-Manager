@@ -14,13 +14,16 @@
  A separate exe because a running exe can't be overwritten on Windows: the
  launcher replaces the app while it is not running. Its own exe and
  raven.dll, which are in use, are renamed out of the way instead (Windows
- allows that) and deleted at the next start.
+ allows that) and deleted at the next start. Linux and macOS work the same
+ way (a running program's file can be renamed there too). The download for
+ this system is picked by update::asset_name; on macOS the launcher is the
+ app bundle's main program and updates the files of Contents/MacOS.
 
  For testing, BAM_UPDATE_URL replaces the GitHub API address (e.g. a local
  http:// server answering like /releases/latest).
 *>
 module bam::launcher;
-import std::io, std::io::path, std::io::file, std::collections::list, std::os::process, std::os::env, std::thread, std::atomic, std::os::win32;
+import std::io, std::io::path, std::io::file, std::collections::list, std::os::process, std::os::env, std::thread, std::atomic;
 import raven;
 import bam::update, bam::platform, bam::launcher::http;
 
@@ -75,7 +78,7 @@ bool worker_running;
 
 fn int main(String[] args) @winmain
 {
-	return run(platform::command_line_args(mem));
+	return run(platform::command_line_args(mem, args));
 }
 
 fn int run(String[] args)
@@ -242,7 +245,8 @@ fn String describe(fault err)
 		case http::OFFLINE: return "No connection to GitHub.";
 		case http::RATE_LIMITED: return "GitHub is limiting requests right now; the launcher will try again next time.";
 		case http::NOT_FOUND: return "No release was found on GitHub.";
-		case update::NO_ASSET: return "The latest release has no Windows download yet.";
+		case update::NO_ASSET: return "The latest release has no download for this system yet.";
+		case http::NO_CURL: return "The curl command wasn't found: install curl to get updates.";
 		case update::SIZE_MISMATCH:
 		case update::CHECKSUM_MISMATCH: return "The download was damaged (its checksum doesn't match).";
 		case update::INCOMPLETE_RELEASE: return "The download is missing files.";
@@ -265,7 +269,7 @@ fn void on_tick(Id timer, void* user_data)
 		}
 		else
 		{
-			set_status("Couldn't start Bethesda Archive Manager.", "Bethesda-Archive-Manager.exe should be in the same folder as the launcher.");
+			set_status("Couldn't start Bethesda Archive Manager.", string::tformat("%s should be in the same folder as the launcher.", update::APP_EXE));
 			show(ui.btn_start, true);
 		}
 		return;
@@ -442,6 +446,9 @@ fn bool start_app() => @pool()
 
 // ---------------------------------------------------------------- Windows
 
+module bam::launcher @feat(WIN32);
+import std::os::win32;
+
 extern fn short get_async_key_state(CInt key) @cname("GetAsyncKeyState");
 
 fn bool shift_held() => (get_async_key_state(0x10) & 0x8000) != 0;   // VK_SHIFT
@@ -455,4 +462,29 @@ fn bool system_prefers_dark()
 		"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme",
 		win32::RRF_RT_REG_DWORD, null, &value, &size);
 	return status != 0 || value == 0;
+}
+
+// ---------------------------------------------------------------- Linux, macOS
+
+module bam::launcher @feat(!WIN32);
+import std::os::process, std::os::env;
+
+<* No way to read the keyboard before a window is open: --settings does it. *>
+fn bool shift_held() => false;
+
+<* The system's dark mode, read as the app does (detection.c3); dark when it can't be read. *>
+fn bool system_prefers_dark() => @pool()
+{
+	char[512] buf;
+	$if env::DARWIN:
+		String? out = process::run_capture_stdout(&buf, { "defaults", "read", "-g", "AppleInterfaceStyle" });
+		if (try out) return out.contains("Dark");
+		return false;   // the key is missing in light mode
+	$else
+		String? out = process::run_capture_stdout(&buf, { "gsettings", "get", "org.gnome.desktop.interface", "color-scheme" });
+		if (try out) return out.contains("dark");
+		String? gtk = env::tget_var("GTK_THEME");
+		if (try gtk) return gtk.to_lower_tcopy().contains("dark");
+		return true;
+	$endif
 }

@@ -1,14 +1,21 @@
-# Builds the -O3 release of Bethesda Archive Manager on Windows and packages it with
-# raven.dll (the Raven UI library) and the launcher next to the exe.
+# Builds the -O3 release of Bethesda Archive Manager for Windows, Linux and macOS and
+# packages each with the Raven UI library (raven.dll, libraven.so.0, libraven.0.dylib) and
+# the launcher next to the app:
+#   Bethesda-Archive-Manager-<tag>-windows-x64.zip  flat folder
+#   Bethesda-Archive-Manager-<tag>-linux-x64.zip    flat folder (needs glibc 2.43+, X11 or XWayland)
+#   Bethesda-Archive-Manager-<tag>-macos.zip        "Bethesda Archive Manager.app", Apple silicon + Intel
 #
-# The launcher (Bethesda-Archive-Manager-Launcher.exe) updates installs from these
-# releases: it reads /releases/latest, downloads the zip named below, checks it against
-# the SHA-256 GitHub publishes for every asset ("digest" in the API), and reads the
-# installed version from version.txt in the zip. Keep the zip's name and flat layout.
+# The launcher updates installs from these releases: it reads /releases/latest, downloads
+# the zip of its own system (src/update/update.c3: asset_name, ZIP_PREFIX), checks it
+# against the SHA-256 GitHub publishes for every asset ("digest" in the API), and reads
+# the installed version from version.txt in the zip. Keep the zips' names and layouts.
 #
-# - Push a tag like `v0.2.0`: builds, then publishes a GitHub release with the zip.
-# - Run it by hand (Actions > Release > Run workflow): builds and uploads the zip as a
-#   workflow artifact only, without making a release.
+# - Push a tag like `v0.2.0`: builds, then the publish job makes a GitHub release with
+#   every zip that was built. It needs the Windows build; a failed Linux or macOS build
+#   leaves its zip out (their launchers then say there's no download for them yet).
+# - Run it by hand (Actions > Release > Run workflow, or `gh workflow run release.yml
+#   --ref main`): builds and uploads the zips as workflow artifacts only, without making
+#   a release.
 name: Release
 
 on:
@@ -101,11 +108,201 @@ jobs:
             dist/${{ steps.package.outputs.name }}.zip
             dist/${{ steps.package.outputs.name }}.pdb
 
+  build-linux:
+    runs-on: ubuntu-latest
+    # Raven's libraven.so needs glibc 2.43 (atan2f@GLIBC_2.43...), newer than the runner's
+    # own Ubuntu: build and smoke-test in Ubuntu 26.04, which has it. The zip then runs on
+    # distributions with glibc 2.43 or later.
+    container: ubuntu:26.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          # cc links for c3c; libx11-6 is what libraven.so needs to load; zip packs;
+          # xvfb: Raven opens a display even for --check-ui (its null backend).
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential binutils zip libx11-6 xvfb
+
+      # Clone by name, as on Windows (SHA-256 repository: actions/checkout fails).
+      - name: Check out ${{ github.ref_name }}
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+          git config --global --add safe.directory "$PWD"
+          git log -1 --format="%H %s"
+
+      - name: Install c3c ${{ env.C3C_VERSION }}
+        run: |
+          curl -fsSL "https://github.com/c3lang/c3c/releases/download/$C3C_VERSION/c3-linux.tar.gz" -o "$RUNNER_TEMP/c3.tar.gz"
+          mkdir -p "$RUNNER_TEMP/c3"
+          tar -xzf "$RUNNER_TEMP/c3.tar.gz" -C "$RUNNER_TEMP/c3"
+          c3c=$(find "$RUNNER_TEMP/c3" -type f -name c3c | head -n 1)
+          [ -n "$c3c" ] || { echo "c3c not found in the c3c archive"; exit 1; }
+          dirname "$c3c" >> "$GITHUB_PATH"
+          "$c3c" --version
+
+      - name: Run tests
+        # The tests don't use Raven, but the library is linked to every target.
+        env:
+          LD_LIBRARY_PATH: lib/raven.c3l/linked-libs/linux-x64
+        run: c3c test
+
+      - name: Build release
+        run: c3c build "$APP-Linux-Release" --trust=full
+
+      - name: Package
+        id: package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA:0:7}"; fi
+          name="$APP-$version-linux-x64"
+          dir="dist/$name"
+          mkdir -p "$dir"
+          cp "build/release/$APP" "build/release/$APP-Launcher" build/release/libraven.so.0 README.md LICENSE "$dir/"
+          cp lib/raven.c3l/LICENSE "$dir/LICENSE-raven"
+          chmod 755 "$dir/$APP" "$dir/$APP-Launcher"
+          printf '%s\n' "$version" > "$dir/version.txt"
+
+          # The exes find libraven.so.0 beside them through RUNPATH $ORIGIN (resources/linux/rpath.rsp).
+          for bin in "$dir/$APP" "$dir/$APP-Launcher"; do
+            readelf -d "$bin" | grep -E 'R(UN)?PATH' | grep -F '$ORIGIN' || { echo "$bin has no \$ORIGIN rpath"; readelf -d "$bin"; exit 1; }
+          done
+          # Smoke test from the packaged folder, from another working folder, so the
+          # library is really found beside the exe. Raven's Linux side needs a display
+          # even here (ERROR_PLATFORM without one): a virtual one.
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 2
+          export DISPLAY=:99
+          (cd / && "$OLDPWD/$dir/$APP" --check-ui)
+          (cd / && "$OLDPWD/$dir/$APP-Launcher" --check-ui)
+
+          (cd "$dir" && zip -r -X "../$name.zip" .)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/${{ steps.package.outputs.name }}.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Check out ${{ github.ref_name }}
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+          git log -1 --format="%H %s"
+
+      - name: Install c3c ${{ env.C3C_VERSION }}
+        run: |
+          curl -fsSL "https://github.com/c3lang/c3c/releases/download/$C3C_VERSION/c3-macos.zip" -o "$RUNNER_TEMP/c3.zip"
+          mkdir -p "$RUNNER_TEMP/c3"
+          unzip -q "$RUNNER_TEMP/c3.zip" -d "$RUNNER_TEMP/c3"
+          c3c=$(find "$RUNNER_TEMP/c3" -type f -name c3c | head -n 1)
+          [ -n "$c3c" ] || { echo "c3c not found in the c3c zip"; exit 1; }
+          chmod +x "$c3c"
+          dirname "$c3c" >> "$GITHUB_PATH"
+          "$c3c" --version
+
+      - name: Raven for Apple silicon
+        # Raven ships one universal dylib, in linked-libs/macos-x64; c3c looks for the
+        # arm64 link in linked-libs/macos-aarch64 (copy-raven-macos does the same for builds).
+        run: |
+          mkdir -p lib/raven.c3l/linked-libs/macos-aarch64
+          cp -f lib/raven.c3l/linked-libs/macos-x64/*.dylib lib/raven.c3l/linked-libs/macos-aarch64/
+
+      - name: Run tests
+        env:
+          DYLD_LIBRARY_PATH: lib/raven.c3l/linked-libs/macos-x64
+        run: c3c test
+
+      - name: Build release (Apple silicon and Intel)
+        # Raven's dylib is universal; the two builds are joined into universal exes.
+        run: |
+          c3c build "$APP-macOS-Release" --trust=full --target macos-aarch64
+          mv build/release build/arm64
+          c3c build "$APP-macOS-Release" --trust=full --target macos-x64
+          mv build/release build/x64
+          mkdir -p build/release
+          for exe in "$APP" "$APP-Launcher"; do
+            lipo -create -output "build/release/$exe" "build/arm64/$exe" "build/x64/$exe"
+            lipo -info "build/release/$exe"
+          done
+          cp lib/raven.c3l/linked-libs/macos-x64/libraven.0.dylib build/release/
+
+      - name: Package
+        id: package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA:0:7}"; fi
+          name="$APP-$version-macos"
+          app="dist/Bethesda Archive Manager.app"
+          bin="$app/Contents/MacOS"
+          mkdir -p "$bin" "$app/Contents/Resources"
+          cp "build/release/$APP" "build/release/$APP-Launcher" build/release/libraven.0.dylib "$bin/"
+          chmod 755 "$bin/$APP" "$bin/$APP-Launcher"
+          # The launcher reads the installed version beside itself (version.txt, src/update/update.c3).
+          printf '%s\n' "$version" > "$bin/version.txt"
+          cp README.md LICENSE "$app/Contents/Resources/"
+          cp lib/raven.c3l/LICENSE "$app/Contents/Resources/LICENSE-raven"
+          plist_version="${version#v}"
+          case "$plist_version" in dev-*) plist_version="0.0.0";; esac
+          sed "s/@VERSION@/$plist_version/g" resources/macos/Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+
+          # The icon, from the 512-pixel PNG.
+          iconset="$RUNNER_TEMP/AppIcon.iconset"
+          mkdir -p "$iconset"
+          for size in 16 32 128 256 512; do
+            sips -z $size $size resources/icons/app-icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2)); [ $double -gt 512 ] && double=512
+            sips -z $double $double resources/icons/app-icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+
+          # Apple silicon runs only signed code: sign each binary ad hoc (no Apple ID).
+          # The bundle itself isn't sealed, so the launcher can replace the files in
+          # Contents/MacOS when it updates.
+          for f in "$bin/$APP" "$bin/$APP-Launcher" "$bin/libraven.0.dylib"; do
+            codesign --force --sign - "$f"
+          done
+
+          # Smoke test from the bundle, from another working folder (the library is found
+          # beside the exe through rpath @executable_path).
+          (cd / && "$OLDPWD/$bin/$APP" --check-ui)
+          (cd / && "$OLDPWD/$bin/$APP-Launcher" --check-ui)
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            (cd / && arch -x86_64 "$OLDPWD/$bin/$APP" --check-ui)
+          else
+            echo "No Rosetta on this runner: the Intel half isn't smoke-tested."
+          fi
+
+          # ditto keeps the file modes and the bundle as macOS expects it.
+          ditto -c -k --keepParent "$app" "dist/$name.zip"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/${{ steps.package.outputs.name }}.zip
+
+  publish:
+    needs: [ build-windows, build-linux, build-macos ]
+    # A tag only; the Windows build is required, Linux and macOS are added when they built.
+    if: ${{ always() && github.ref_type == 'tag' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Publish GitHub release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.package.outputs.name }}
+          LINUX: ${{ needs.build-linux.result }}
+          MACOS: ${{ needs.build-macos.result }}
         run: |
-          gh release create $env:GITHUB_REF_NAME "dist\$env:NAME.zip" "dist\$env:NAME.pdb" `
-            --title "$env:APP $env:GITHUB_REF_NAME" --generate-notes
+          ls -la dist
+          [ "$LINUX" = success ] || echo "::warning::The Linux build failed: the release has no Linux zip."
+          [ "$MACOS" = success ] || echo "::warning::The macOS build failed: the release has no macOS zip."
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "$APP $GITHUB_REF_NAME" --generate-notes

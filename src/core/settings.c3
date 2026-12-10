@@ -25,8 +25,8 @@
  need no doubled backslashes.
 *>
 module bam::core::settings;
-import std::io, std::io::file, std::collections::list;
-import bam::core::detection, bam::formats;
+import std::io, std::io::file, std::collections::list, std::os::env;
+import bam::core::detection, bam::formats, bam::platform;
 
 const String FILE_NAME = "settings.toml";
 
@@ -272,13 +272,22 @@ fn String UserSettings.format(&self, Allocator allocator)
 	return s.copy_str(allocator);
 }
 
-<* Where settings.toml is kept: beside the exe (`exe`: its full path), so a copy of BAM
-   carries its settings; the settings folder when the exe's path isn't known. *>
+<*
+ Where settings.toml is kept: beside the exe (`exe`: its full path), so a copy of BAM
+ carries its settings; the settings folder when the exe's path isn't known or (Linux)
+ its folder can't be written to. macOS: always the settings folder
+ (~/Library/Application Support): the exe is inside the app, which macOS may run from
+ a read-only copy (App Translocation) and which is replaced whole by a new download.
+*>
 fn String folder(Allocator allocator, String exe)
 {
-	String dir = detection::parent_dir(exe);
-	if (!dir.len) return detection::settings_dir(allocator);
-	return dir.copy(allocator);
+	$if env::DARWIN:
+		return detection::settings_dir(allocator);
+	$else
+		String dir = detection::parent_dir(exe);
+		if (!dir.len || !platform::is_writable_dir(dir)) return detection::settings_dir(allocator);
+		return dir.copy(allocator);
+	$endif
 }
 
 <* settings.toml in `dir`; the defaults when there is none. *>

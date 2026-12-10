@@ -1,5 +1,5 @@
 module bam_settings_tests;
-import std::io, std::io::file, std::io::path, std::collections::list;
+import std::io, std::io::file, std::io::path, std::collections::list, std::os::env;
 import bam::core::detection, bam::core::settings, bam::formats;
 
 <* A fresh, empty folder under build/settings_test (heap). *>
@@ -215,6 +215,16 @@ fn void the_list_is_saved() @test
 
 fn void kept_beside_the_exe() @test => @pool()
 {
-	assert(settings::folder(tmem, "C:/Tools/BAM/Bethesda-Archive-Manager.exe") == "C:/Tools/BAM");
+	$switch:
+		$case env::WIN32:
+			assert(settings::folder(tmem, "C:/Tools/BAM/Bethesda-Archive-Manager.exe") == "C:/Tools/BAM");
+		$case env::DARWIN:
+			// inside the app bundle, which may be read-only: Application Support
+			assert(settings::folder(tmem, "/Applications/BAM.app/Contents/MacOS/Bethesda-Archive-Manager") == detection::settings_dir(tmem));
+		$default:
+			(void)path::mkdir("build", true);
+			assert(settings::folder(tmem, "build/Bethesda-Archive-Manager") == "build");
+			assert(settings::folder(tmem, "/proc/no-such-folder/Bethesda-Archive-Manager") == detection::settings_dir(tmem), "a folder that can't be written to");
+	$endswitch
 	assert(settings::folder(tmem, "") == detection::settings_dir(tmem), "no exe path: the settings folder");
 }

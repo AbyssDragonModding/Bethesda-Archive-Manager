@@ -52,6 +52,7 @@ enum MsgKind : char
 	DELETE_FILES,       // the selected project files leave the project
 	RENAME_ITEM,        // index: the node of a project file or folder; text: its new name
 	NEW_FOLDER,         // index: the folder node it goes in (0: the root); text: its name
+	MOVE_ITEMS,         // index: the folder node the selected project items are dragged to (0: the root)
 	FILTER,
 	EXTRACT_SELECTED,
 	CONVERT_MODELS,     // value: a ModelFormat (the selected models to OBJ / FBX)
@@ -491,6 +492,8 @@ fn void Model.update(&self, Msg msg)
 			self.rename_item((int)msg.index, msg.text);
 		case NEW_FOLDER:
 			self.new_folder((int)msg.index, msg.text);
+		case MOVE_ITEMS:
+			self.move_selected((int)msg.index);
 		case FILTER:
 			if (self.filter.len) free(self.filter.ptr);
 			self.filter = msg.text.copy(mem);
@@ -846,6 +849,72 @@ fn void Model.rename_item(&self, int node, String name)
 		{
 			self.set_message("Renamed %s to %s.", old, name.trim());
 		}
+	};
+	self.dirty |= DIRTY_PROJECT;
+}
+
+<*
+ The selected nodes that are not inside another selected one: what a drag
+ or a drag out takes (a selected folder brings what is below it). Temp memory.
+*>
+fn int[] Model.top_selection(&self)
+{
+	List{int} tops;
+	tops.init(tmem);
+	bool[] selected = mem::talloc_array(bool, self.tree.len());
+	foreach (&b : selected) *b = false;
+	foreach (id : self.selection) if (id > 0 && id < selected.len) selected[id] = true;
+	foreach (id : self.selection)
+	{
+		if (id <= 0 || id >= selected.len) continue;
+		bool nested = false;
+		for (int up = self.tree.node(id).parent; up > 0; up = self.tree.node(up).parent)
+		{
+			if (selected[up]) nested = true;
+		}
+		if (!nested) tops.push(id);
+	}
+	return tops.array_view();
+}
+
+<*
+ A drag inside the project tree: the selected files and folders move into
+ the folder `node` (0: the root). Only their paths in the archive change;
+ the files on disk are not touched.
+*>
+fn void Model.move_selected(&self, int node)
+{
+	if (self.mode != PROJECT || node < 0 || node >= self.tree.len() || !self.selection.len()) return;
+	@pool()
+	{
+		int folder = self.tree.folder_of(node);
+		String into = self.tree.path_of(folder, tmem);
+		int[] tops = self.top_selection();
+		String[] items = mem::talloc_array(String, tops.len);
+		bool[] folders = mem::talloc_array(bool, tops.len);
+		foreach (i, id : tops)
+		{
+			items[i] = self.tree.path_of(id, tmem);
+			folders[i] = self.tree.is_folder(id);
+		}
+		sz? moved = self.project.move(items, folders, into);
+		if (catch err = moved)
+		{
+			if (err == project::MOVE_INTO_ITSELF)
+			{
+				self.set_message("Not moved: a folder can't go inside itself.");
+			}
+			else
+			{
+				self.set_message("Not moved: an item with the same name is already in %s.", into.len ? into : "the root");
+			}
+			return;
+		}
+		bool changes = false;
+		foreach (item : items) if (formats::split_dir(item)[0] != into) changes = true;
+		if (!changes) return;   // dropped where they already are
+		self.rebuild_tree();
+		self.set_message("Moved %d file(s) to %s. The files on disk are not touched.", moved, into.len ? into : "the root");
 	};
 	self.dirty |= DIRTY_PROJECT;
 }

@@ -46,7 +46,7 @@ fn String own_exe_path(Allocator allocator)
  CommandLineToArgvW turns an empty one into the exe's path: starting the
  app without arguments then looked like opening its own exe.
 *>
-fn String[] command_line_args(Allocator allocator)
+fn String[] command_line_args(Allocator allocator, String[] args = {})
 {
 	CInt argc;
 	Char16** argv = command_line_to_argv_w(get_command_line_w(), &argc);
@@ -65,6 +65,53 @@ fn String[] command_line_args(Allocator allocator)
 }
 
 module bam::platform @feat(!WIN32);
+import std::os::env, libc;
 
+<* A terminal program already writes to the terminal it was started from. *>
 fn void use_parent_console() {}
-fn String own_exe_path(Allocator allocator) => "";
+
+<*
+ Full path of the running executable, links resolved: worker processes are
+ started from it and settings.toml sits beside it. args[0] is only how the
+ program was typed ("./Bethesda-Archive-Manager", or a bare name found on PATH).
+ "" when the system doesn't say.
+*>
+fn String own_exe_path(Allocator allocator)
+{
+	$if env::DARWIN:
+		String? p = env::executable_path();
+		if (catch p) return "";
+		return real_path(allocator, p);
+	$else
+		char[4096] buf;
+		sz n = libc::readlink("/proc/self/exe", &buf, (int)buf.len - 1);
+		if (n <= 0 || n >= buf.len - 1) return "";
+		return ((String)buf[:n]).copy(allocator);
+	$endif
+}
+
+extern fn ZString realpath(ZString path, char* resolved) @cname("realpath") @private;
+
+<* `p` with links and ./.. resolved; `p` itself when that fails. *>
+fn String real_path(Allocator allocator, String p) => @pool()
+{
+	char[4096] buf;   // PATH_MAX is 1024 on macOS, 4096 on Linux
+	ZString r = realpath(p.zstr_tcopy(), &buf);
+	return r ? r.str_view().copy(allocator) : p.copy(allocator);
+}
+
+<*
+ The arguments `main` got, with the program's own full path first (as the
+ Windows version gives it), so args[0] means the same on every system.
+*>
+fn String[] command_line_args(Allocator allocator, String[] args)
+{
+	String[] out = alloc::alloc_array(allocator, String, args.len);
+	foreach (i, a : args) out[i] = a.copy(allocator);
+	if (args.len > 0)
+	{
+		String exe = own_exe_path(allocator);
+		if (exe.len) out[0] = exe;
+	}
+	return out;
+}

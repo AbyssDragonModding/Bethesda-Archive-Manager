@@ -9,7 +9,7 @@
  the events.
 *>
 module bam::gui;
-import std::io, std::collections::list, std::math;
+import std::io, std::collections::list, std::math, std::time::clock, std::os::env;
 import raven;
 import bam::formats, bam::core::detection, bam::core::filetree, bam::core::pattern, bam::diagnostics, bam::platform, bam::textures, bam::meshes;
 
@@ -181,12 +181,29 @@ fn Texture? game_icon(DetectedGame* g)
 	}
 	@pool()
 	{
-		char[] rgba = platform::exe_icon(g.exe_path, GAME_ICON_SIZE, tmem)!;
+		char[] rgba = platform::exe_icon(g.exe_path, GAME_ICON_SIZE, tmem, &decode_icon_png)!;
 		Texture t = raven::texture_create_from_pixels(rgba.ptr, GAME_ICON_SIZE, GAME_ICON_SIZE)!;
 		if (!game_icon_cache.allocator) game_icon_cache.init(mem);
 		game_icon_cache.push({ g.exe_path.copy(mem), t });
 		return t;
 	};
+}
+
+<* A PNG image of an exe's icon (Linux, macOS: platform::pe_icon), decoded by Raven. *>
+fn char[]? decode_icon_png(char[] png, int* width, int* height, alloc::Allocator allocator)  // not raven::Allocator
+{
+	CInt w;
+	CInt h;
+	char* pixels = raven::image_decode(png.ptr, png.len, &w, &h);
+	if (!pixels) return platform::NO_ICON~;
+	defer raven::pixels_free(pixels);
+	if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return platform::NO_ICON~;
+	*width = w;
+	*height = h;
+	usz n = (usz)w * (usz)h * 4;
+	char[] out = alloc::alloc_array(allocator, char, (sz)n);
+	out[..] = pixels[:n];
+	return out;
 }
 
 struct GameIcon @private
@@ -1490,13 +1507,13 @@ fn CInt tree_event(Id widget, Event* event, void* user_data)
 
 <*
  Drops on the tree. Files from the file manager are added to the project in
- the folder under the pointer (highlighted while dragging); the tree's own
- drags are not dropped on itself.
+ the folder under the pointer (highlighted while dragging). A drag of the
+ project's own items moves them there instead (project_drop).
 *>
 fn CInt tree_drop(Id target, DropEvent* event, void* user_data)
 {
 	TreeView t = (TreeView)target;
-	if (event.drag_type) return raven::FALSE;
+	if (event.drag_type || is_own_drop(event)) return project_drop(t, event);
 	// the paths are only known once dropped: accept any drag from outside until then
 	TreeItem item = t.get_item_at(event.local_x, event.local_y);
 	int folder = model.mode == PROJECT ? model.tree.folder_of(node_of(item)) : 0;
@@ -1522,6 +1539,158 @@ fn CInt tree_drop(Id target, DropEvent* event, void* user_data)
 	return raven::TRUE;
 }
 
+<* The type of a drag of staged items inside the project tree (raven::drag_begin). *>
+const ZString PROJECT_DRAG = "bam/project-items";
+
+<*
+ Project files dragged with the system's drag and drop (so they can leave
+ the window for the file manager). When the same files come back to the tree
+ it is not files to add: it is a move. Raven may hand over the drop only once
+ the system's drag loop is over, so the paths are kept a little longer.
+*>
+List{String} own_paths;   // copies (mem) of the paths handed to the system drag
+bool own_dragging;
+bool own_moved;           // the last such drag ended in a move
+std::time::Clock own_ended;
+
+const long OWN_DROP_GRACE_NS = 3_000_000_000;
+
+fn void own_paths_clear()
+{
+	foreach (p : own_paths) free(p.ptr);
+	own_paths.clear();
+}
+
+fn void own_drag_begin(String[] paths)
+{
+	if (!own_paths.allocator) own_paths.init(mem);
+	own_paths_clear();
+	foreach (p : paths) own_paths.push(p.copy(mem));
+	own_dragging = true;
+	own_moved = false;
+}
+
+fn void own_drag_ended()
+{
+	own_dragging = false;
+	own_ended = clock::now();
+}
+
+<*
+ Whether this drop is the project's own files coming back (see own_paths).
+ Before the drop the paths are not known: then it is while such a drag is
+ under way, or just after.
+*>
+fn bool is_own_drop(DropEvent* event)
+{
+	if (model.mode != PROJECT || event.drag_type || !own_paths.len()) return false;
+	if (!own_dragging && (long)own_ended.to_now() > OWN_DROP_GRACE_NS)
+	{
+		own_paths_clear();
+		return false;
+	}
+	if (event.phase != DropPhase.DROPPED) return true;
+	if (event.path_count != own_paths.len()) return false;
+	for (CInt k = 0; k < event.path_count; k++)
+	{
+		String p = event.paths[k].str_view();
+		bool found = false;
+		foreach (o : own_paths) if (o.to_lower_tcopy().replace(tmem, "/", "\\") == p.to_lower_tcopy().replace(tmem, "/", "\\")) found = true;
+		if (!found) return false;
+	}
+	return true;
+}
+
+<*
+ A drag of the project's own items over the tree: Raven's drag of a
+ selection with folders, or the system drag of staged files (own_paths).
+ Dropped on a folder (or a file in it, or the empty space: the root) they
+ move there. Only their paths in the archive change, never the files on
+ disk. A folder can't go inside itself: the drop is refused there.
+*>
+fn CInt project_drop(TreeView t, DropEvent* event)
+{
+	if (model.mode != PROJECT) return raven::FALSE;
+	if (event.drag_type && event.drag_type.str_view() != PROJECT_DRAG.str_view()) return raven::FALSE;
+	int folder = model.tree.folder_of(node_of(t.get_item_at(event.local_x, event.local_y)));
+	bool allowed = can_move_into(folder);
+	switch (event.phase)
+	{
+		case DropPhase.ENTER:
+		case DropPhase.MOVE:
+			if (!allowed)
+			{
+				t.set_drop_highlight(raven::INVALID_ID, false);
+				return raven::FALSE;
+			}
+			if (folder > 0)
+			{
+				t.set_drop_highlight(tree_items[folder], false);
+			}
+			else
+			{
+				t.set_drop_highlight(raven::INVALID_ID, true);
+			}
+		case DropPhase.LEAVE:
+			t.set_drop_highlight(raven::INVALID_ID, false);
+		case DropPhase.DROPPED:
+			t.set_drop_highlight(raven::INVALID_ID, false);
+			if (!allowed)
+			{
+				model.set_message("Not moved: a folder can't go inside itself.");
+				view.render(&model);
+				return raven::FALSE;
+			}
+			if (!event.drag_type)
+			{
+				own_paths_clear();
+				own_moved = true;
+			}
+			dispatch({ .kind = MOVE_ITEMS, .index = folder });
+	}
+	return raven::TRUE;
+}
+
+<* False when the folder node `folder` is one of the selected folders or inside one. *>
+fn bool can_move_into(int folder)
+{
+	foreach (id : model.selection)
+	{
+		if (id <= 0 || id >= model.tree.len() || !model.tree.is_folder(id)) continue;
+		for (int up = folder; up > 0; up = model.tree.node(up).parent)
+		{
+			if (up == id) return false;
+		}
+	}
+	return true;
+}
+
+<*
+ A selection of a project holding folders: dragged with Raven's own drag,
+ which only the tree takes (a move). A staged folder has no one place on
+ disk to hand to the file manager.
+*>
+fn void project_folder_drag()
+{
+	@pool()
+	{
+		int[] tops = model.top_selection();
+		if (!tops.len) return;
+		DString ids;
+		ids.init(tmem);
+		foreach (id : tops) ids.appendf("%d ", id);
+		String label = tops.len == 1 ? model.tree.node(tops[0]).name : string::tformat("%d items", tops.len);
+		(void)raven::drag_begin(view.tree, PROJECT_DRAG, ids.str_view().zstr_tcopy(), label.zstr_tcopy());
+	};
+}
+
+<* The status line after files were dragged out of the window. *>
+fn void drag_out_copied(sz count) @private
+{
+	model.set_message("Copied %d item(s) out of %s.", count, model.mode != ARCHIVE ? "the project" : model.open.len() == 1 ? path_name(model.open[0].file_path) : "the archives");
+	view.render(&model);
+}
+
 fn void dispatch_drop(DropEvent* event, int node)
 {
 	@pool()
@@ -1536,10 +1705,31 @@ fn void dispatch_drop(DropEvent* event, int node)
  Drag to the file manager: the selection is written to a temporary folder
  and those files are dragged with the system's drag and drop, so a drop in
  Explorer (or on the desktop, or in another program) copies real files.
+ Windows only (the shell's own drag, platform::drag_files). The Raven
+ libraries shipped for Linux and macOS can't drag out of a window (they
+ predate Rdrag_begin_external, which the bindings declare): there project
+ items still move inside the tree, and archive files are extracted with
+ Extract Selected.
 *>
 fn void drag_out(void* user_data)
 {
 	if (!model.selection.len()) return;
+	const bool EXTERNAL = env::WIN32;
+	if (model.mode == PROJECT)
+	{
+		bool folders = false;
+		foreach (id : model.selection) if (id > 0 && id < model.tree.len() && model.tree.is_folder(id)) folders = true;
+		if (folders || !EXTERNAL)
+		{
+			project_folder_drag();
+			return;
+		}
+	}
+	if (!EXTERNAL)
+	{
+		show_toast("Dragging files out of the window isn't available here yet: use Extract Selected", false);
+		return;
+	}
 	NativeWindow native;
 	if (!view.window.get_native_handle(&native)) return;
 	@pool()
@@ -1559,11 +1749,11 @@ fn void drag_out(void* user_data)
 			return;
 		}
 		if (!paths.len) return;
-		if (platform::drag_files(native.window, paths))
-		{
-			model.set_message("Copied %d item(s) out of %s.", paths.len, model.mode != ARCHIVE ? "the project" : model.open.len() == 1 ? path_name(model.open[0].file_path) : "the archives");
-			view.render(&model);
-		}
+		// the staged files themselves are dragged: a drop back on the tree moves them in the project
+		if (model.mode == PROJECT) own_drag_begin(paths);
+		bool taken = platform::drag_files(native.window, paths);
+		own_drag_ended();
+		if (taken && !own_moved) drag_out_copied(paths.len);
 	};
 }
 

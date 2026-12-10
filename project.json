@@ -91,6 +91,94 @@
         "xcopy /D /Y /Q lib\\raven.c3l\\linked-libs\\windows-x64\\raven.dll build\\release\\",
       ],
     },
+
+    // ---------------------------------------------------------------- Linux (x64)
+    // `c3c build Bethesda-Archive-Manager-Linux --trust=full`, into build/; the -Release
+    // one into build/release. The targets above are Windows-only (Win32 libraries, the .res
+    // icon, xcopy), so on Linux these are named. Raven's libraven.so.0 needs X11 (libX11.so.6).
+    // The exes look for libraven.so.0 in their own folder: rpath $ORIGIN, given through a
+    // response file (resources/linux/rpath.rsp) so no shell can expand the `$`.
+    "Bethesda-Archive-Manager-Linux": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager",
+      "link-args": [ "@resources/linux/rpath.rsp" ],
+      "depends-on": [ "copy-raven-linux", "Bethesda-Archive-Manager-Launcher-Linux" ],
+    },
+    "Bethesda-Archive-Manager-Linux-Release": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager",
+      "output": "build/release",
+      "opt": "O3",
+      "link-args": [ "@resources/linux/rpath.rsp" ],
+      "depends-on": [ "copy-raven-linux", "Bethesda-Archive-Manager-Launcher-Linux-Release" ],
+    },
+    // The launcher downloads with the curl command (launcher/http.c3), so it links nothing more.
+    "Bethesda-Archive-Manager-Launcher-Linux": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager-Launcher",
+      "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
+      "link-args": [ "@resources/linux/rpath.rsp" ],
+      "depends-on": [ "copy-raven-linux" ],
+    },
+    "Bethesda-Archive-Manager-Launcher-Linux-Release": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager-Launcher",
+      "output": "build/release",
+      "opt": "O2",
+      "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
+      "link-args": [ "@resources/linux/rpath.rsp" ],
+      "depends-on": [ "copy-raven-linux" ],
+    },
+    "copy-raven-linux": {
+      "type": "prepare",
+      "exec": [
+        "mkdir -p build/release && cp -f lib/raven.c3l/linked-libs/linux-x64/libraven.so.0 build/ && cp -f lib/raven.c3l/linked-libs/linux-x64/libraven.so.0 build/release/",
+      ],
+    },
+
+    // ---------------------------------------------------------------- macOS (Apple silicon, Intel)
+    // `c3c build Bethesda-Archive-Manager-macOS --trust=full` builds for the Mac it runs on;
+    // add `--target macos-x64` or `--target macos-aarch64` for the other one (the release
+    // workflow builds both and joins them with lipo). Raven's libraven dylib is universal
+    // (arm64 + x86_64); its manifest only names macos-x64, so copy-raven-macos also puts it in
+    // linked-libs/macos-aarch64 (not in git) for the arm64 link. The exes find
+    // libraven.0.dylib in their own folder (rpath @executable_path).
+    "Bethesda-Archive-Manager-macOS": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager",
+      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "depends-on": [ "copy-raven-macos", "Bethesda-Archive-Manager-Launcher-macOS" ],
+    },
+    "Bethesda-Archive-Manager-macOS-Release": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager",
+      "output": "build/release",
+      "opt": "O3",
+      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "depends-on": [ "copy-raven-macos", "Bethesda-Archive-Manager-Launcher-macOS-Release" ],
+    },
+    "Bethesda-Archive-Manager-Launcher-macOS": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager-Launcher",
+      "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
+      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "depends-on": [ "copy-raven-macos" ],
+    },
+    "Bethesda-Archive-Manager-Launcher-macOS-Release": {
+      "type": "executable",
+      "name": "Bethesda-Archive-Manager-Launcher",
+      "output": "build/release",
+      "opt": "O2",
+      "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
+      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "depends-on": [ "copy-raven-macos" ],
+    },
+    "copy-raven-macos": {
+      "type": "prepare",
+      "exec": [
+        "mkdir -p build/release lib/raven.c3l/linked-libs/macos-aarch64 && cp -f lib/raven.c3l/linked-libs/macos-x64/*.dylib lib/raven.c3l/linked-libs/macos-aarch64/ && cp -f lib/raven.c3l/linked-libs/macos-x64/libraven.0.dylib build/ && cp -f lib/raven.c3l/linked-libs/macos-x64/libraven.0.dylib build/release/",
+      ],
+    },
   },
   // Global settings.
   // Windows runtime: always the redistributable one (VCRUNTIME140.dll + the Universal CRT).

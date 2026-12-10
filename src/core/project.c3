@@ -335,6 +335,100 @@ fn sz? Project.rename(&self, String old, String name, bool folder, bool* changed
 	};
 }
 
+excuse MOVE_INTO_ITSELF;   // a folder dropped on itself or on a folder inside it
+
+<*
+ Moves the files and folders at `items` (`folders[i]` tells which are
+ folders) into the folder `into` ("" for the root), keeping their names:
+ a drag inside the project tree. Only the paths inside the archive change;
+ the files on disk stay where they are, each moved file remembering where
+ its bytes are, as rename does. An item already in `into`, or inside
+ another moved folder, stays put. Nothing moves when a name is already
+ taken in `into` (NAME_TAKEN, as rename) or when a folder would go into
+ itself (MOVE_INTO_ITSELF). Returns how many files moved.
+*>
+fn sz? Project.move(&self, String[] items, bool[] folders, String into)
+{
+	@pool()
+	{
+		String dest = formats::normalize_path(tmem, into);
+		List{String} olds;
+		olds.init(tmem);
+		List{String} freshes;
+		freshes.init(tmem);
+		List{bool} is_folder;
+		is_folder.init(tmem);
+		foreach (i, item : items)
+		{
+			bool folder = folders[i];
+			if (folder && (dest == item || dest.starts_with(string::tformat("%s\\", item)))) return MOVE_INTO_ITSELF~;
+		}
+		foreach (i, item : items)
+		{
+			bool folder = folders[i];
+			if (formats::split_dir(item)[0] == dest) continue;   // already there
+			bool nested = false;
+			foreach (j, other : items)
+			{
+				if (j != i && folders[j] && item.starts_with(string::tformat("%s\\", other))) nested = true;
+			}
+			if (nested) continue;
+			String name = formats::split_dir(item)[1];
+			String fresh = dest.len ? string::tformat("%s\\%s", dest, name) : name;
+			foreach (f : freshes) if (f == fresh) return NAME_TAKEN~;   // two moved items with one name
+			olds.push(item);
+			freshes.push(fresh);
+			is_folder.push(folder);
+		}
+		if (!olds.len()) return 0;
+
+		String[] o = olds.array_view();
+		bool[] of = is_folder.array_view();
+		foreach (k, fresh : freshes)
+		{
+			String below = string::tformat("%s\\", fresh);
+			foreach (&f : self.files)
+			{
+				if (owner(o, of, f.path) < 0 && (f.path == fresh || f.path.starts_with(below))) return NAME_TAKEN~;
+			}
+			foreach (d : self.folders)
+			{
+				if (owner(o, of, d) < 0 && (d == fresh || d.starts_with(below))) return NAME_TAKEN~;
+			}
+		}
+
+		sz moved = 0;
+		foreach (&f : self.files)
+		{
+			sz k = owner(o, of, f.path);
+			if (k < 0) continue;
+			if (!f.origin.len) f.origin = self.keep(self.location(f, tmem));
+			f.path = self.keep(string::tformat("%s%s", freshes[k], f.path[olds[k].len..]));
+			moved++;
+		}
+		foreach (&d : self.folders)
+		{
+			sz k = owner(o, of, *d);
+			if (k < 0) continue;
+			*d = self.keep(string::tformat("%s%s", freshes[k], (*d)[olds[k].len..]));
+		}
+		quicksort(self.files.array_view(), fn int(StagedFile a, StagedFile b) => compare(a.path, b.path));
+		self.dirty = true;
+		return moved;
+	};
+}
+
+<* The index of the moved item `p` is or is inside (-1: none). *>
+fn sz owner(String[] olds, bool[] folders, String p) @private
+{
+	foreach (k, old : olds)
+	{
+		if (p == old) return k;
+		if (folders[k] && p.len > old.len && p[old.len] == '\\' && p.starts_with(old)) return k;
+	}
+	return -1;
+}
+
 fn int compare(String a, String b) @private
 {
 	sz n = a.len < b.len ? a.len : b.len;

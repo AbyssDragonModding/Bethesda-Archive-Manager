@@ -201,6 +201,8 @@ fn void install_platform_handler() @private
 	libc::signal(libc::SIGFPE, &on_signal);
 	libc::signal(libc::SIGILL, &on_signal);
 	libc::signal(libc::SIGABRT, &on_signal);
+	// a mapped archive that shrank or a disk that went away (macOS sends this for most bad accesses)
+	libc::signal(libc::SIGBUS, &on_signal);
 }
 
 fn void on_signal(CInt sig) @private
@@ -212,6 +214,7 @@ fn void on_signal(CInt sig) @private
 		case libc::SIGFPE: name = "SIGFPE (arithmetic error)";
 		case libc::SIGILL: name = "SIGILL (illegal instruction)";
 		case libc::SIGABRT: name = "SIGABRT (abort)";
+		case libc::SIGBUS: name = "SIGBUS (bad memory access: a file changed or a disk went away?)";
 		default: name = "fatal signal";
 	}
 	on_fatal("signal", name);

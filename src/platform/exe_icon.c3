@@ -6,7 +6,9 @@
  (PrivateExtractIconsW picks the closest image and scales it), then its
  colour and mask bitmaps are read back as 32-bit pixels. Old icons without
  alpha get it from their mask.
- Elsewhere: no icon (the caller shows the game's badge instead).
+ Linux, macOS: the games are Windows programs there too, and the icon is
+ read from the .exe file itself (pe_icon.c3); PNG images, which big icons
+ are, go through `png`. Without an icon the caller shows the game's badge.
 *>
 module bam::platform;
 
@@ -61,7 +63,7 @@ fn bool read_bitmap(void* dc, void* bitmap, int size, char[] out) @private
 }
 
 <* The icon of `exe` as `size` × `size` RGBA pixels (straight alpha). *>
-fn char[]? exe_icon(String exe, int size, Allocator allocator)
+fn char[]? exe_icon(String exe, int size, Allocator allocator, PngDecoder png = null)
 {
 	void* icon;
 	uint id;
@@ -126,4 +128,4 @@ fn char[]? exe_icon(String exe, int size, Allocator allocator)
 
 module bam::platform @feat(!WIN32);
 
-fn char[]? exe_icon(String exe, int size, Allocator allocator) => NO_ICON~;
+fn char[]? exe_icon(String exe, int size, Allocator allocator, PngDecoder png = null) => pe_icon(exe, size, allocator, png);

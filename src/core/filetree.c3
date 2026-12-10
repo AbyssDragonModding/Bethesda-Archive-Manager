@@ -162,22 +162,34 @@ fn void FileTree.build(&self, sz count, ItemFn item_of, void* context, bool[] ke
 			up.files += n.files;
 		}
 
-		// children: grouped by parent, folders first, then by name
+		// children: grouped by parent (a counting pass), then each folder's
+		// children sorted on their own, folders first, then by name. One
+		// comparison sort of every node took most of the time with a million files.
 		sz n = self.nodes.len() - 1;
-		int[] order = mem::talloc_array(int, n);
-		for (sz k = 0; k < n; k++) order[k] = (int)k + 1;
-		sorting = self;
-		quicksort(order, &compare_nodes);
-		foreach (id : order) self.children.push(id);
-		sz k = 0;
-		while (k < n)
+		foreach (&node : self.nodes) node.child_count = 0;
+		for (sz id = 1; id <= n; id++) self.nodes[self.nodes[id].parent].child_count++;
+		int start = 0;
+		foreach (&node : self.nodes)
 		{
-			int parent = self.nodes[order[k]].parent;
-			Node* up = self.nodes.get_ref(parent);
-			up.first_child = (int)k;
-			while (k < n && self.nodes[order[k]].parent == parent) k++;
-			up.child_count = (int)k - up.first_child;
+			node.first_child = start;
+			start += node.child_count;
 		}
+		int[] order = mem::talloc_array(int, n);
+		int[] fill = mem::talloc_array(int, self.nodes.len());
+		fill[..] = 0;
+		for (sz id = 1; id <= n; id++)
+		{
+			Node* up = self.nodes.get_ref(self.nodes[id].parent);
+			order[up.first_child + fill[self.nodes[id].parent]++] = (int)id;
+		}
+		sorting = self;
+		foreach (&node : self.nodes)
+		{
+			// mergesort: a folder's files often come already in order, the worst case of quicksort
+			if (node.child_count > 1) mergesort(order[node.first_child:node.child_count], &compare_nodes);
+		}
+		self.children.reserve(n);
+		foreach (id : order) self.children.push(id);
 	};
 }
 

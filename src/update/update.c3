@@ -4,6 +4,11 @@
  and installing a release zip over the installed files with a backup that is
  put back if anything fails. Kept in src/ so the tests cover it.
 
+ Each system has its own zip (asset_name): windows-x64 and linux-x64 hold the
+ files flat; the macos one holds the app bundle, whose Contents/MacOS folder is
+ the install folder (ZIP_PREFIX): the files outside it (Info.plist, the icon)
+ are left as they are by an update.
+
  The install folder holds (beside the files of the zip):
    version.txt   the installed release tag (v1.1.2), written by the release
                  workflow and rewritten after each update. A build without it
@@ -16,19 +21,25 @@
 *>
 module bam::update;
 import std::io, std::io::file, std::io::path, std::collections::list, std::collections::object;
-import std::encoding::json, std::hash::sha256, std::compression::zip;
+import std::encoding::json, std::hash::sha256, std::compression::zip, std::os::env;
 import libc;
 
 const String REPO = "AbyssDragonModding/Bethesda-Archive-Manager";
 const String LATEST_RELEASE_URL = "https://api.github.com/repos/" +++ REPO +++ "/releases/latest";
-const String APP_EXE = "Bethesda-Archive-Manager.exe";
-const String LAUNCHER_EXE = "Bethesda-Archive-Manager-Launcher.exe";
+const String APP_EXE = env::WIN32 ? "Bethesda-Archive-Manager.exe" : "Bethesda-Archive-Manager";
+const String LAUNCHER_EXE = env::WIN32 ? "Bethesda-Archive-Manager-Launcher.exe" : "Bethesda-Archive-Manager-Launcher";
+<* The Raven UI library, by the name the exes look for at run time. *>
+const String RAVEN_LIB = env::WIN32 ? "raven.dll" : env::DARWIN ? "libraven.0.dylib" : "libraven.so.0";
+<* The system part of the release zips' names (the macOS build runs on Apple silicon and Intel Macs). *>
+const String PLATFORM = env::WIN32 ? "windows-x64" : env::DARWIN ? "macos" : "linux-x64";
+<* Where the installed files are inside this system's zip. *>
+const String ZIP_PREFIX = env::DARWIN ? "Bethesda Archive Manager.app/Contents/MacOS/" : "";
 const String VERSION_FILE = "version.txt";
 const String SETTINGS_FILE = "launcher.ini";
 const String APP_SETTINGS_FILE = "settings.toml";
 const String WORK_DIR = ".update";
 <* Files a release zip must hold to be installed (the launcher is optional: releases before it had none). *>
-const String[] REQUIRED_FILES = { APP_EXE, "raven.dll" };
+const String[] REQUIRED_FILES = { APP_EXE, RAVEN_LIB };
 
 faultdef BAD_VERSION, BAD_RELEASE, NO_ASSET, SIZE_MISMATCH, CHECKSUM_MISMATCH, INCOMPLETE_RELEASE, MOVE_FAILED;
 
@@ -94,8 +105,8 @@ fn bool is_newer(String latest, String installed)
 
 // ---------------------------------------------------------------- the release
 
-<* The zip the release workflow publishes for a tag. *>
-fn String asset_name(Allocator allocator, String tag) => string::format(allocator, "Bethesda-Archive-Manager-%s-windows-x64.zip", tag);
+<* The zip the release workflow publishes for a tag and a system (PLATFORM: this one). *>
+fn String asset_name(Allocator allocator, String tag, String platform = PLATFORM) => string::format(allocator, "Bethesda-Archive-Manager-%s-%s.zip", tag, platform);
 
 struct Release
 {
@@ -122,14 +133,14 @@ fn void Release.free(&self, Allocator allocator)
  the zip asset for that tag with its size and SHA-256 (GitHub gives a
  "digest": "sha256:..." for every asset).
 *>
-fn Release? parse_release(Allocator allocator, String json_text) => @pool()
+fn Release? parse_release(Allocator allocator, String json_text, String platform = PLATFORM) => @pool()
 {
 	Object* root = json_text.tparse_json(JSON)!;
 	if (!root.is_map()) return BAD_RELEASE~;
 	String tag = root.get_string("tag_name") ?? BAD_RELEASE~!;
 	if (catch parse_version(tag)) return BAD_RELEASE~;
 	String page = root.get_string("html_url") ?? "";
-	String wanted = asset_name(tmem, tag);
+	String wanted = asset_name(tmem, tag, platform);
 	Object* assets = root.get("assets") ?? BAD_RELEASE~!;
 	if (!assets.is_array()) return BAD_RELEASE~;
 	for (sz i = 0; i < assets.get_len(); i++)
@@ -253,7 +264,7 @@ fn void? save_settings(String dir, Settings* s) => @pool()
 
 // ---------------------------------------------------------------- installing
 
-<* Renames a file, also a running exe or a loaded DLL (Windows allows that, not deleting them). *>
+<* Renames a file, also a running exe or a loaded DLL (Windows allows that, not deleting them; Linux and macOS allow both). *>
 fn void? move_file(String from, String to) => @pool()
 {
 	$if env::WIN32:
@@ -287,13 +298,14 @@ struct Placed
 
  The zip is unpacked to .update\staging (the stdlib's reader checks every
  file's CRC and refuses paths outside the folder) and must hold the app's exe
- and raven.dll. Then, file by file, the installed file is moved to
+ and the Raven library. Only the files under `prefix` are installed, by their
+ path below it (macOS: the app bundle's Contents/MacOS). Then, file by file, the installed file is moved to
  .update\backup and the new one moved in: renames on one volume, which also
  work for the running launcher and its raven.dll. If any step fails, the new
  files are removed and the backups moved back, so the old version is left as
  it was.
 *>
-fn void? install(String zip_path, String dir, String tag) => @pool()
+fn void? install(String zip_path, String dir, String tag, String prefix = ZIP_PREFIX) => @pool()
 {
 	Path root = path::tnew(dir)!;
 	Path work = root.tappend(WORK_DIR)!;
@@ -321,6 +333,12 @@ fn void? install(String zip_path, String dir, String tag) => @pool()
 			if (e.is_directory) continue;
 			String name = e.name.tcopy();
 			foreach (&c : name) if (*c == '\\') *c = '/';
+			if (prefix.len)
+			{
+				if (!name.starts_with(prefix)) continue;
+				name = name[prefix.len..];
+				if (!name.len) continue;
+			}
 			// files the launcher owns, never taken from a zip
 			if (name == WORK_DIR || name.starts_with(WORK_DIR +++ "/") || name == SETTINGS_FILE || name == APP_SETTINGS_FILE) continue;
 			names.push(name);
@@ -349,7 +367,7 @@ fn void? install(String zip_path, String dir, String tag) => @pool()
 	foreach (name : names)
 	{
 		Path target = root.tappend(name)!;
-		Path from = staging.tappend(name)!;
+		Path from = staging.tappend(prefix)!.tappend(name)!;
 		if (try parent = target.parent()) (void)path::mkdir(parent, true);
 		bool had_old = path::is_file(target);
 		if (had_old)
@@ -366,8 +384,24 @@ fn void? install(String zip_path, String dir, String tag) => @pool()
 			move_file(from, target)!;
 			placed.push({ name, false });
 		}
+		// Linux, macOS: the zip reader doesn't keep file modes
+		if (name == APP_EXE || name == LAUNCHER_EXE) make_executable(target);
 	}
 	write_installed_version(dir, tag)!;
 	// the old files: what is still in use is removed by the next cleanup
 	(void)path::rmtree(backup);
 }
+
+module bam::update @feat(!WIN32);
+
+extern fn CInt posix_chmod(ZString path, uint mode) @cname("chmod") @private;
+
+<* rwxr-xr-x, as the release zip has the exes. *>
+fn void make_executable(String file_path) => @pool()
+{
+	(void)posix_chmod(file_path.zstr_tcopy(), 0o755);
+}
+
+module bam::update @feat(WIN32);
+
+fn void make_executable(String file_path) {}

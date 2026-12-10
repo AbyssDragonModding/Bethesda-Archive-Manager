@@ -7,12 +7,17 @@
     "linux-x64" : {
       "link-args" : [],
       "dependencies" : [],
-      "linked-libraries" : [ "libraven" ]
+      "linked-libraries" : [ "raven" ]
+    },
+    "macos-aarch64" : {
+      "link-args" : [],
+      "dependencies" : [],
+      "linked-libraries" : [ "raven" ]
     },
     "macos-x64" : {
       "link-args" : [],
       "dependencies" : [],
-      "linked-libraries" : [ "libraven" ]
+      "linked-libraries" : [ "raven" ]
     },
     "windows-x64" : {
       "link-args" : [],
