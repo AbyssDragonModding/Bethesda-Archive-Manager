@@ -14,7 +14,7 @@ import std::time, std::time::datetime, std::os::env, libc;
 import bam::formats;
 import bam::core::threading;
 
-const String APP_VERSION = "1.2.1";
+const String APP_VERSION = "1.2.2";
 
 char[64] activity_buf @private;
 char[512] target_buf @private;
