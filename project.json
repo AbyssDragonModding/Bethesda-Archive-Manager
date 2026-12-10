@@ -146,7 +146,7 @@
     "Bethesda-Archive-Manager-macOS": {
       "type": "executable",
       "name": "Bethesda-Archive-Manager",
-      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "link-args": [ "-rpath", "@executable_path" ],
       "depends-on": [ "copy-raven-macos", "Bethesda-Archive-Manager-Launcher-macOS" ],
     },
     "Bethesda-Archive-Manager-macOS-Release": {
@@ -154,14 +154,14 @@
       "name": "Bethesda-Archive-Manager",
       "output": "build/release",
       "opt": "O3",
-      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "link-args": [ "-rpath", "@executable_path" ],
       "depends-on": [ "copy-raven-macos", "Bethesda-Archive-Manager-Launcher-macOS-Release" ],
     },
     "Bethesda-Archive-Manager-Launcher-macOS": {
       "type": "executable",
       "name": "Bethesda-Archive-Manager-Launcher",
       "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
-      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "link-args": [ "-rpath", "@executable_path" ],
       "depends-on": [ "copy-raven-macos" ],
     },
     "Bethesda-Archive-Manager-Launcher-macOS-Release": {
@@ -170,7 +170,7 @@
       "output": "build/release",
       "opt": "O2",
       "sources-override": [ "launcher/**", "src/update/**", "src/platform/console.c3" ],
-      "link-args": [ "-Wl,-rpath,@executable_path" ],
+      "link-args": [ "-rpath", "@executable_path" ],
       "depends-on": [ "copy-raven-macos" ],
     },
     "copy-raven-macos": {
