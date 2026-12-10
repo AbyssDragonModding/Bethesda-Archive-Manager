@@ -236,6 +236,14 @@ jobs:
           name="$APP-$version-macos"
           app="dist/Bethesda Archive Manager.app"
           bin="$app/Contents/MacOS"
+          # Apple silicon runs only signed code: sign each binary ad hoc (no Apple ID),
+          # before it goes into the bundle. Signed in place, the launcher (the bundle's
+          # main program) would make codesign seal the whole bundle, which fails on the
+          # loose version.txt. Unsealed, the launcher can replace the files in
+          # Contents/MacOS when it updates.
+          for f in "$APP" "$APP-Launcher" libraven.0.dylib; do
+            codesign --force --sign - "build/release/$f"
+          done
           mkdir -p "$bin" "$app/Contents/Resources"
           cp "build/release/$APP" "build/release/$APP-Launcher" build/release/libraven.0.dylib "$bin/"
           chmod 755 "$bin/$APP" "$bin/$APP-Launcher"
@@ -257,13 +265,6 @@ jobs:
             sips -z $double $double resources/icons/app-icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
           done
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
-
-          # Apple silicon runs only signed code: sign each binary ad hoc (no Apple ID).
-          # The bundle itself isn't sealed, so the launcher can replace the files in
-          # Contents/MacOS when it updates.
-          for f in "$bin/$APP" "$bin/$APP-Launcher" "$bin/libraven.0.dylib"; do
-            codesign --force --sign - "$f"
-          done
 
           # Smoke test from the bundle, from another working folder (the library is found
           # beside the exe through rpath @executable_path).
