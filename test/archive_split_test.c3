@@ -134,7 +134,8 @@ fn String make_mod(String name) @private
 	foreach (f : MOD)
 	{
 		String full = formats::path_join(tmem, dir, f);
-		path::mkdir(formats::split_dir(f.len ? full.treplace("/", "\\") : full)[0], true)!!;
+		// path_join gave `full` the system's separator: on Linux and macOS a '\\' would be part of a name
+		path::mkdir(full[:full.rindex_of_char(path::PREFERRED_SEPARATOR)!!], true)!!;
 		if (f.ends_with(".dds"))
 		{
 			// a 16 × 16 BC1 texture with all its mipmaps

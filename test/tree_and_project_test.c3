@@ -302,7 +302,8 @@ fn void project_finds_mixed_case_files() @test
 		foreach (i, f : MOD_FILES)
 		{
 			String full = formats::path_join(tmem, dir, f);
-			path::mkdir(formats::split_dir(full.treplace("/", "\\"))[0], true)!!;
+			// path_join gave `full` the system's separator: on Linux and macOS a '\\' would be part of a name
+			path::mkdir(full[:full.rindex_of_char(path::PREFERRED_SEPARATOR)!!], true)!!;
 			file::save(full, string::tformat("%*s", (int)i + 1, ""))!!;   // i + 1 bytes
 		}
 
