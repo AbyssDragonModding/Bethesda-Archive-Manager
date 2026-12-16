@@ -6,7 +6,7 @@
   // Directories where C3 library files may be found.
   "dependency-search-paths": [ "lib" ],
   // Libraries to use for all targets.
-  "dependencies": [ "raven" ],
+  "dependencies": [ "raven", "vulkan" ],
   // Authors, optionally with email.
   "authors": [ "John Doe <john.doe@example.com>" ],
   // Version using semantic versioning.
@@ -58,7 +58,7 @@
       "opt": "O3",
       "linked-libraries": [ "shell32", "ole32", "user32", "gdi32" ],
       "link-args": [ "resources/icons/app-icon.res" ],
-      "depends-on": [ "copy-raven-dll", "Bethesda-Archive-Manager-Launcher-Release" ],
+      "depends-on": [ "copy-raven-dll", "copy-release-files", "Bethesda-Archive-Manager-Launcher-Release" ],
     },
     // The launcher (launcher/): checks GitHub for a newer release, installs it, starts the app.
     // Built with the app (its depends-on), into build/ next to it; the -Release one into build/release.
@@ -91,6 +91,20 @@
         "xcopy /D /Y /Q lib\\raven.c3l\\linked-libs\\windows-x64\\raven.dll build\\release\\",
       ],
     },
+    // Makes build/release a folder that runs complete, as the release zip does: the AI
+    // upscaling models (found in models\ beside the exe), the readme and the licences.
+    // No version.txt: without it the launcher treats this as a developer build and never
+    // updates it over your work. /D skips files that are already up to date.
+    "copy-release-files": {
+      "type": "prepare",
+      "exec": [
+        "xcopy /D /Y /Q /I models\\*.tuw build\\release\\models\\",
+        "xcopy /D /Y /Q /I models\\LICENSE-Real-ESRGAN build\\release\\models\\",
+        "xcopy /D /Y /Q README.md build\\release\\",
+        "xcopy /D /Y /Q LICENSE build\\release\\",
+        "copy /Y lib\\raven.c3l\\LICENSE build\\release\\LICENSE-raven",
+      ],
+    },
 
     // ---------------------------------------------------------------- Linux (x64)
     // `c3c build Bethesda-Archive-Manager-Linux --trust=full`, into build/; the -Release
@@ -110,7 +124,7 @@
       "output": "build/release",
       "opt": "O3",
       "link-args": [ "@resources/linux/rpath.rsp" ],
-      "depends-on": [ "copy-raven-linux", "Bethesda-Archive-Manager-Launcher-Linux-Release" ],
+      "depends-on": [ "copy-raven-linux", "copy-release-files-linux", "Bethesda-Archive-Manager-Launcher-Linux-Release" ],
     },
     // The launcher downloads with the curl command (launcher/http.c3), so it links nothing more.
     "Bethesda-Archive-Manager-Launcher-Linux": {
@@ -133,6 +147,13 @@
       "type": "prepare",
       "exec": [
         "mkdir -p build/release && cp -f lib/raven.c3l/linked-libs/linux-x64/libraven.so.0 build/ && cp -f lib/raven.c3l/linked-libs/linux-x64/libraven.so.0 build/release/",
+      ],
+    },
+    // As copy-release-files: models, readme and licences into build/release (no version.txt).
+    "copy-release-files-linux": {
+      "type": "prepare",
+      "exec": [
+        "mkdir -p build/release/models && cp -u models/*.tuw models/LICENSE-Real-ESRGAN build/release/models/ && cp -u README.md LICENSE build/release/ && cp -f lib/raven.c3l/LICENSE build/release/LICENSE-raven",
       ],
     },
 

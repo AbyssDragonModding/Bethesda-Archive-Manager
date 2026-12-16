@@ -1,0 +1,112 @@
+#version 460
+// 3x3 convolution (stride 1, zero padding 1) as an implicit GEMM on the tensor cores.
+//   M = 16 * MT consecutive pixels of one row, N = 16 * NT output channels, K = 9 * cin.
+// Each subgroup produces an (16*MT) x (16*NT) output block with cooperative matrices.
+// Epilogue: y = act(acc + bias); y = y * s1 + res1; y = y * s2 + res2.
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_control_flow_attributes : require
+#include "common.glsl"
+
+layout(constant_id = 0) const uint SG_SIZE = 32;   // subgroup size
+layout(constant_id = 1) const uint NT = 4;         // 16-wide output channel tiles per subgroup
+layout(constant_id = 2) const uint SG_PER_WG = 4;  // subgroups per workgroup
+layout(constant_id = 3) const uint MT = 2;         // 16-pixel row tiles per subgroup
+
+layout(local_size_x_id = 4) in;
+
+#ifdef ACC_F16
+#define ACC_T float16_t
+#else
+#define ACC_T float
+#endif
+
+layout(push_constant, scalar) uniform PC {
+    F16Buf src;
+    F16Buf wts;     // [9][cin][cout] row major (row = k, col = cout)
+    F32Buf bias;    // [cout]
+    F32Buf alpha;   // PReLU slopes [cout] (act == 2)
+    F16Buf dst;
+    F16Buf res1;
+    F16Buf res2;
+    uint W;         // interior width (multiple of 16 * MT)
+    uint H;         // interior height
+    uint cin;       // input channels used (multiple of 16)
+    uint in_stride;
+    uint cout;      // output channels (== 16 * NT)
+    uint out_stride;
+    uint out_offset;
+    uint res1_stride;
+    uint res2_stride;
+    float s1;
+    float s2;
+    uint act;       // 0 = none, 1 = leaky relu 0.2, 2 = prelu
+    uint flags;     // bit0 = res1, bit1 = res2
+} pc;
+
+const uint BM = 16 * MT;
+const uint BN = 16 * NT;
+shared ACC_T stile[SG_PER_WG * BM * BN];
+
+void main()
+{
+    uint sg = gl_SubgroupID;
+    uint lane = gl_SubgroupInvocationID;
+    uint groupIndex = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+    uint segsPerRow = pc.W / BM;
+    uint seg = groupIndex * SG_PER_WG + sg;
+    bool live = seg < segsPerRow * pc.H;
+    uint y = live ? seg / segsPerRow : 0;
+    uint x0 = live ? (seg % segsPerRow) * BM : 0;
+    uint pw = pc.W + 2;
+
+    coopmat<ACC_T, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc[MT][NT];
+    [[unroll]] for (uint m = 0; m < MT; m++)
+        [[unroll]] for (uint n = 0; n < NT; n++)
+            acc[m][n] = coopmat<ACC_T, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(ACC_T(0.0));
+
+    if (live) {
+        uint kc = pc.cin / 16;
+        for (uint tap = 0; tap < 9; tap++) {
+            uint ky = tap / 3;
+            uint kx = tap - ky * 3;
+            // padded coordinates: interior (x, y) lives at (x + 1, y + 1); tap reads (x + kx, y + ky)
+            uint pixBase = ((y + ky) * pw + (x0 + kx)) * pc.in_stride;
+            uint wBase = tap * pc.cin * pc.cout;
+            for (uint c = 0; c < kc; c++) {
+                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> a[MT];
+                [[unroll]] for (uint m = 0; m < MT; m++)
+                    coopMatLoad(a[m], pc.src.d, pixBase + m * 16 * pc.in_stride + c * 16, pc.in_stride, gl_CooperativeMatrixLayoutRowMajor);
+                [[unroll]] for (uint n = 0; n < NT; n++) {
+                    coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> b;
+                    coopMatLoad(b, pc.wts.d, wBase + (c * 16) * pc.cout + n * 16, pc.cout, gl_CooperativeMatrixLayoutRowMajor);
+                    [[unroll]] for (uint m = 0; m < MT; m++)
+                        acc[m][n] = coopMatMulAdd(a[m], b, acc[m][n]);
+                }
+            }
+        }
+    }
+
+    uint tileBase = sg * BM * BN;
+    [[unroll]] for (uint m = 0; m < MT; m++)
+        [[unroll]] for (uint n = 0; n < NT; n++)
+            coopMatStore(acc[m][n], stile, tileBase + m * 16 * BN + n * 16, BN, gl_CooperativeMatrixLayoutRowMajor);
+    subgroupMemoryBarrierShared();
+    subgroupBarrier();
+
+    if (!live) return;
+    bool r1 = (pc.flags & 1u) != 0u;
+    bool r2 = (pc.flags & 2u) != 0u;
+    for (uint i = lane; i < BM * BN; i += SG_SIZE) {
+        uint r = i / BN;
+        uint ch = i - r * BN;
+        float v = float(stile[tileBase + i]) + pc.bias.d[ch];
+        if (pc.act == 1u) v = v >= 0.0 ? v : v * 0.2;
+        else if (pc.act == 2u) v = v >= 0.0 ? v : v * pc.alpha.d[ch];
+        uint pix = (y + 1) * pw + (x0 + r + 1);
+        if (r1) v = v * pc.s1 + float(pc.res1.d[pix * pc.res1_stride + ch]);
+        if (r2) v = v * pc.s2 + float(pc.res2.d[pix * pc.res2_stride + ch]);
+        pc.dst.d[pix * pc.out_stride + pc.out_offset + ch] = float16_t(clamp(v, -65000.0, 65000.0));
+    }
+}

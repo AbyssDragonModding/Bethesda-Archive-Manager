@@ -2,8 +2,8 @@
  The pieces of the interface built from XML templates (resources/ui/*.xml,
  embedded in the executable) and the behaviour behind them:
    - game entries of the explorer (game_entry.xml, archive_item.xml)
-   - the folder / file tree, its icons (resources/icons/*.svg) and its
-     drag and drop with the file manager
+   - the icons of the file list (resources/icons/*.svg; the list itself is
+     file_list.c3), its menus and its drag and drop with the file manager
    - file dialogs, the error dialog (error_dialog.xml), toasts
  Layout and look live in the XML; this file fills in the data and wires
  the events.
@@ -723,179 +723,6 @@ fn IconKind icon_for(String name)
 	}
 }
 
-// ---------------------------------------------------------------- tree
-
-List{TreeItem} tree_items;   // node → item
-
-// a press on an item that moves further than this starts a drag to the file manager
-const float DRAG_DISTANCE = 6;
-bool drag_armed;
-float drag_x;
-float drag_y;
-
-fn void setup_tree(TreeView tree)
-{
-	tree_items.init(mem);
-	reopen.init(mem);
-	populated.init(mem);
-	closed_folders.init(mem);
-	load_icons();
-	tree.set_multi_select(true);
-	tree.set_selection_changed_callback(&tree_selection_changed, null);
-	tree.set_activated_callback(&tree_activated, null);
-	tree.set_event_callback(&tree_event, null);
-	tree.set_drop_callback(&tree_drop, null);
-	tree.set_context_callback(&tree_context, null);
-}
-
-<* The node of an item; -1 for none or for the placeholder of an unopened folder. *>
-fn int node_of(Id item) => item == raven::INVALID_ID ? -1 : (int)(uptr)((TreeItem)item).get_user_handle() - 1;
-
-// Items are made lazily, like a file manager: a folder gets its children
-// when it is first opened (until then a placeholder child gives it its arrow),
-// so an archive of 350,000 files shows at once.
-List{bool} populated;        // node → its children have items
-List{int} closed_folders;    // folders with items whose children have none yet
-
-<* Adds the item of node `id` (and the placeholder of a folder). *>
-fn void add_item(TreeView view_tree, Model* m, int id)
-{
-	Node* n = m.tree.node(id);
-	Id parent = n.parent > 0 ? tree_items[n.parent] : raven::INVALID_ID;
-	TreeItem item;
-	@pool()
-	{
-		item = view_tree.add_item(parent, n.name.zstr_tcopy());
-	};
-	item.set_user_handle((void*)(uptr)(id + 1));
-	IconKind kind = n.entry < 0 ? IconKind.FOLDER : icon_for(n.name);
-	Texture icon = icons[kind.ordinal];
-	if (icon != raven::INVALID_ID) item.set_icon(icon, 0, 0, 1, 1);
-	if (n.entry >= 0 && !n.included) item.set_text_color(0.5f, 0.5f, 0.5f, 1.0f);
-	tree_items[id] = item;
-	if (n.entry < 0 && n.child_count)
-	{
-		view_tree.add_item(item, "");
-		closed_folders.push(id);
-	}
-}
-
-// ---------------------------------------------------------------- texture type pills (projects and archives)
-// In an archive the pills show what the names say (they can't be changed there).
-
-// The tree items only hold a text and an icon: the type of each texture is
-// a pill painted by a layer over the tree, which mouse events pass through.
-// It finds the rows on show by asking the tree which item is at each height.
-Custom tag_layer;
-bool has_tag_layer;
-
-const float PILL_TEXT_SIZE = 11;
-const float PILL_PAD = 8;           // text to the pill's sides
-const float PILL_RIGHT = 22;        // from the tree's right side (its scrollbar)
-
-<* Puts the pill layer over the tree (`box` is the Overlay holding it). *>
-fn void setup_tag_layer(Widget box)
-{
-	tag_layer = raven::custom_create();
-	tag_layer.set_hit_testable(false);
-	tag_layer.set_paint_callback(&paint_tags, null);
-	box.add_child(tag_layer);
-	has_tag_layer = true;
-}
-
-<* The pills are painted again: the rows moved or a type changed. *>
-fn void render_tags()
-{
-	if (has_tag_layer) tag_layer.invalidate();
-}
-
-fn void paint_tags(Id widget, Painter* p, float width, float height, void* user_data) @private
-{
-	if (model.mode != PROJECT && model.mode != ARCHIVE) return;
-	TreeView t = view.tree;
-	Font font = t.get_font();
-	float probe = width * 0.5f;
-	Id row = raven::INVALID_ID;
-	float top = 0;
-	for (float y = 0; y <= height; y += 1)
-	{
-		Id item = y < height ? (Id)t.get_item_at(probe, y) : raven::INVALID_ID;
-		if (item == row) continue;
-		if (row != raven::INVALID_ID) paint_pill(p, font, row, width - PILL_RIGHT, top, y - top);
-		row = item;
-		top = y;
-	}
-}
-
-<* The colour of a type: one per family (colour, normal, one-channel data, light, UI …); grey when the name does not tell. *>
-fn float[3] pill_color(TexTag tag) @private
-{
-	switch (tag)
-	{
-		case AUTO: return { 0.62f, 0.62f, 0.62f };
-		case DIFFUSE:
-		case ALBEDO: return { 0.96f, 0.62f, 0.28f };
-		case NORMAL:
-		case MODEL_NORMAL: return { 0.52f, 0.56f, 1.0f };
-		case METALLIC:
-		case ROUGHNESS:
-		case AMBIENT_OCCLUSION:
-		case HEIGHT:
-		case GLOSSINESS:
-		case OPACITY: return { 0.30f, 0.76f, 0.74f };
-		case SPECULAR:
-		case ENVIRONMENT_MASK:
-		case CUBEMAP: return { 0.90f, 0.80f, 0.30f };
-		case GLOW:
-		case SUBSURFACE:
-		case BACKLIGHT:
-		case TRANSMISSIVE: return { 0.95f, 0.45f, 0.70f };
-		case UI: return { 0.36f, 0.80f, 0.46f };
-		case FLOW:
-		case OTHER: return { 0.66f, 0.66f, 0.78f };
-	}
-}
-
-<*
- The pill of one row, right-aligned: the type's name in its colour, a dot
- in front when it was tagged by hand, "Diffuse?" in grey when the name does
- not tell. Nothing for folders and files that are not textures.
-*>
-fn void paint_pill(Painter* p, Font font, Id item, float right, float top, float height) @private
-{
-	int id = node_of(item);
-	if (id <= 0 || id >= model.tree.len()) return;
-	Node* n = model.tree.node(id);
-	if (n.entry < 0) return;
-	TexTag tag;
-	bool tagged;
-	if (!model.texture_tag(n.entry, &tag, &tagged)) return;
-	@pool()
-	{
-		ZString text = tag == AUTO ? "Diffuse?" : tag.label().zstr_tcopy();
-		float tw;
-		float th;
-		font.measure_text(PILL_TEXT_SIZE, text, &tw, &th);
-		float ph = math::min(height - 4, th + 5);
-		if (ph < 8) return;
-		float dot = tagged ? 9 : 0;
-		float pw = tw + PILL_PAD * 2 + dot;
-		float x = right - pw;
-		float y = top + (height - ph) * 0.5f;
-		if (x < 0) return;
-		float[3] c = pill_color(tag);
-		// dark theme: a dim fill and light text; light theme: a pale fill and dark text
-		float fill = model.dark ? 0.22f : 0.16f;
-		float[3] ink;
-		for (int k = 0; k < 3; k++) ink[k] = model.dark ? c[k] + (1 - c[k]) * 0.35f : c[k] * 0.55f;
-		float alpha = n.included ? 1.0f : 0.45f;
-		p.rect(x, y, pw, ph, ph * 0.5f, c[0], c[1], c[2], fill * alpha);
-		p.rect_outline(x, y, pw, ph, ph * 0.5f, 1, c[0], c[1], c[2], 0.75f * alpha);
-		if (tagged) p.circle(x + PILL_PAD + 2.5f, y + ph * 0.5f, 2.5f, ink[0], ink[1], ink[2], alpha);
-		p.text(font, PILL_TEXT_SIZE, x + PILL_PAD + dot, y + (ph - th) * 0.5f, text, ink[0], ink[1], ink[2], alpha);
-	};
-}
-
 // ---------------------------------------------------------------- project file menu (right click)
 
 // Eight menus, made once: with or without the Tags submenu (texture types),
@@ -910,8 +737,9 @@ struct TreeMenu @private
 TreeMenu[8] tree_menus @private;
 
 <*
- Preview All (models selected), then the Export submenu: Models as OBJ or
- FBX, Textures as PNG, BMP or TGA, as far as such files are selected.
+ Preview All (models selected), Upscale with AI (textures selected), then
+ the Export submenu: Models as OBJ or FBX, Textures as PNG, BMP or TGA, as
+ far as such files are selected.
 *>
 fn void add_export_items(Menu menu, bool models, bool textures) @private
 {
@@ -919,6 +747,11 @@ fn void add_export_items(Menu menu, bool models, bool textures) @private
 	{
 		MenuItem all = menu.add_item("Preview All");
 		all.set_clicked_callback(&preview_all_menu_clicked, null);
+	}
+	if (textures)
+	{
+		MenuItem up = menu.add_item("Upscale with AI…");
+		up.set_clicked_callback(&upscale_menu_clicked, null);
 	}
 	Menu sub = menu.add_menu("Export");
 	if (models)
@@ -947,6 +780,11 @@ fn void add_export_items(Menu menu, bool models, bool textures) @private
 fn void texture_export_menu_clicked(Id item, void* user_data) @private
 {
 	dispatch({ .kind = EXPORT_TEXTURES, .value = (long)(uptr)user_data });
+}
+
+fn void upscale_menu_clicked(Id item, void* user_data) @private
+{
+	dispatch({ .kind = UPSCALE_TEXTURES });
 }
 
 fn void preview_all_menu_clicked(Id item, void* user_data) @private
@@ -1028,31 +866,26 @@ fn Menu archive_export_menu(bool models, bool textures) @private
  folder), Tags (the texture type of the selected textures), Rename, Delete.
  On the empty space: New Folder at the root.
 *>
-fn void tree_context(Id tree, Id item, float x, float y, void* user_data) @private
+fn void tree_context(int node, float x, float y) @private
 {
+	// the list selected the item under the pointer first
 	if (model.mode == ARCHIVE)
 	{
 		// an archive: Preview All and Export, when models or textures are selected
-		int node = node_of(item);
 		if (node <= 0) return;
-		tree_selection_changed(tree, item, null);
 		bool models = model.has_selected_models();
 		bool textures = model.has_selected_textures();
 		if (models || textures) archive_export_menu(models, textures).open(view.window, x, y);
 		return;
 	}
 	if (model.mode != PROJECT) return;
-	if (item == raven::INVALID_ID)
+	if (node <= 0)
 	{
 		menu_node = 0;
 		tree_blank_menu().open(view.window, x, y);
 		return;
 	}
-	int node = node_of(item);
-	if (node <= 0) return;
 	menu_node = node;
-	// the tree selected the item under the pointer first: the model follows
-	tree_selection_changed(tree, item, null);
 	TexTag current;
 	bool mixed;
 	bool tags = model.selected_tag(&current, &mixed);
@@ -1180,331 +1013,6 @@ fn void on_rename_closed(Id content, CInt result, void* user_data) @private
 	};
 }
 
-// ---------------------------------------------------------------- open folders across a rebuild
-
-// Deleting or renaming rebuilds the tree: the folders open before are opened again.
-List{String} reopen @private;
-
-<* Notes the open folders, `from` (a renamed folder) read as `to`. *>
-fn void remember_open_folders(String from = "", String to = "") @private
-{
-	forget_open_folders();
-	@pool()
-	{
-		String below = string::tformat("%s\\", from);
-		foreach (id, &n : model.tree.nodes)
-		{
-			if (id == 0 || n.entry >= 0 || id >= tree_items.len() || tree_items[id] == raven::INVALID_ID) continue;
-			if (!tree_items[id].is_expanded()) continue;
-			String p = model.tree.path_of((int)id, tmem);
-			if (from.len && p == from)
-			{
-				p = to;
-			}
-			else if (from.len && p.starts_with(below))
-			{
-				p = string::tformat("%s%s", to, p[from.len..]);
-			}
-			reopen.push(p.copy(mem));
-		}
-	};
-}
-
-fn void forget_open_folders() @private
-{
-	foreach (p : reopen) free(p.ptr);
-	reopen.clear();
-}
-
-<* After a rebuild: opens the folders noted by remember_open_folders. *>
-fn void reopen_folders(TreeView view_tree, Model* m) @private
-{
-	if (!reopen.len()) return;
-	@pool()
-	{
-		// parents come before their children
-		foreach (id, &n : m.tree.nodes)
-		{
-			if (id == 0 || n.entry >= 0 || tree_items[id] == raven::INVALID_ID) continue;
-			String p = m.tree.path_of((int)id, tmem);
-			foreach (r : reopen)
-			{
-				if (r != p) continue;
-				expand(view_tree, m, (int)id);
-				break;
-			}
-		}
-	};
-	forget_open_folders();
-}
-
-<* Gives a folder the items of its children, in place of its placeholder. *>
-fn void populate(TreeView view_tree, Model* m, int id)
-{
-	if (populated[id]) return;
-	populated[id] = true;
-	// the real children go in before the placeholder leaves: a folder left
-	// without children for a moment is collapsed again by the tree
-	TreeItem item = id > 0 ? tree_items[id] : (TreeItem)raven::INVALID_ID;
-	bool placeholder = id > 0 && item.get_child_count() > 0;
-	bool open = id > 0 && item.is_expanded();
-	foreach (c : m.tree.children_of(id)) add_item(view_tree, m, c);
-	if (placeholder) item.get_child(0).destroy();
-	if (open) item.set_expanded(true);
-	foreach (c : m.tree.children_of(id))
-	{
-		if (m.selection_contains(c)) tree_items[c].set_selected(true);
-	}
-}
-
-<* Folders the user just opened get their children. *>
-fn void populate_opened(void* user_data)
-{
-	sz k = 0;
-	while (k < closed_folders.len())
-	{
-		int id = closed_folders[k];
-		if (id < tree_items.len() && tree_items[id].is_expanded())
-		{
-			closed_folders.remove_at(k);
-			populate(view.tree, &model, id);
-			render_tags();
-			continue;
-		}
-		k++;
-	}
-}
-
-fn void expand(TreeView view_tree, Model* m, int id)
-{
-	populate(view_tree, m, id);
-	tree_items[id].set_expanded(true);
-	foreach (k, f : closed_folders)
-	{
-		if (f == id)
-		{
-			closed_folders.remove_at(k);
-			break;
-		}
-	}
-}
-
-<*
- Opens a folder and every folder below it (Alt + double click, or * on the
- keypad as in Explorer). Parents are opened before their children, so each
- one has its items by the time its subfolders are reached.
-*>
-fn void expand_all(TreeView view_tree, Model* m, int id) => @pool()
-{
-	if (id <= 0 || id >= m.tree.len() || !m.tree.is_folder(id)) return;
-	List{int} todo;
-	todo.init(tmem);
-	todo.push(id);
-	while (todo.len())
-	{
-		int f = todo.pop()!!;
-		expand(view_tree, m, f);
-		foreach (c : m.tree.children_of(f))
-		{
-			if (m.tree.is_folder(c)) todo.push(c);
-		}
-	}
-	render_tags();
-}
-
-<* Closes a folder and every opened folder below it (Alt + double click on an open folder). *>
-fn void collapse_all(TreeView view_tree, Model* m, int id) => @pool()
-{
-	if (id <= 0 || id >= m.tree.len() || !m.tree.is_folder(id)) return;
-	List{int} todo;
-	todo.init(tmem);
-	todo.push(id);
-	while (todo.len())
-	{
-		int f = todo.pop()!!;
-		if (f >= tree_items.len() || tree_items[f] == raven::INVALID_ID) continue;
-		tree_items[f].set_expanded(false);
-		if (!populated[f]) continue;   // nothing opened below a folder that never had items
-		foreach (c : m.tree.children_of(f))
-		{
-			if (m.tree.is_folder(c)) todo.push(c);
-		}
-	}
-	render_tags();
-}
-
-<* Recreates the items of the tree from Model.tree. *>
-fn void render_tree(TreeView view_tree, Model* m)
-{
-	FileTree* t = &m.tree;
-	view_tree.clear_items();
-	tree_items.clear();
-	populated.clear();
-	closed_folders.clear();
-	for (sz k = 0; k < t.len(); k++)
-	{
-		tree_items.push((TreeItem)raven::INVALID_ID);
-		populated.push(false);
-	}
-	if (t.len() <= 1)
-	{
-		forget_open_folders();
-		return;
-	}
-	populate(view_tree, m, 0);
-	if (reopen.len())
-	{
-		reopen_folders(view_tree, m);
-		return;
-	}
-	// open like a file manager: down a chain of single folders ("meshes" → "armor"),
-	// and everything when a filter leaves few files
-	if (m.filtered && t.node(0).files <= 5000)
-	{
-		// parents come before their children: one pass opens every folder
-		foreach (id, &n : t.nodes)
-		{
-			if (id > 0 && n.entry < 0) expand(view_tree, m, (int)id);
-		}
-		return;
-	}
-	int id = 0;
-	while (true)
-	{
-		int[] kids = t.children_of(id);
-		if (kids.len != 1 || !t.is_folder(kids[0])) break;
-		id = kids[0];
-		expand(view_tree, m, id);
-	}
-}
-
-<* Model-chosen selection (Select All / None) shown in the tree. *>
-fn void render_tree_selection(TreeView view_tree, Model* m)
-{
-	view_tree.clear_selection();
-	foreach (id : m.selection)
-	{
-		if (id < tree_items.len() && tree_items[id] != raven::INVALID_ID) tree_items[id].set_selected(true);
-	}
-}
-
-<* Project files that left or joined the build: dimmed or not. *>
-fn void render_included(Model* m)
-{
-	foreach (id, &n : m.tree.nodes)
-	{
-		if (n.entry < 0 || id >= tree_items.len() || tree_items[id] == raven::INVALID_ID) continue;
-		if (n.included)
-		{
-			tree_items[id].set_text_color(0, 0, 0, 0);
-		}
-		else
-		{
-			tree_items[id].set_text_color(0.5f, 0.5f, 0.5f, 1.0f);
-		}
-	}
-}
-
-fn void tree_selection_changed(Id tree, Id item, void* user_data)
-{
-	TreeView t = (TreeView)tree;
-	@pool()
-	{
-		CInt count = t.get_selection_count();
-		int[] nodes = mem::talloc_array(int, count);
-		sz n = 0;
-		for (CInt k = 0; k < count; k++)
-		{
-			int id = node_of(t.get_selection(k));
-			if (id > 0) nodes[n++] = id;  // not a placeholder of an unopened folder
-		}
-		dispatch({ .kind = SELECTION_CHANGED, .index = node_of(item), .nodes = nodes[:n] });
-	};
-}
-
-fn void tree_activated(Id tree, Id item, void* user_data)
-{
-	dispatch({ .kind = ITEM_ACTIVATED, .index = node_of(item) });
-}
-
-fn CInt tree_event(Id widget, Event* event, void* user_data)
-{
-	render_tags();   // scrolled, opened, resized …: the rows may have moved
-	switch (event.type)
-	{
-		case EventType.MOUSE_DOWN:
-			// Alt + double click on a folder: open (or close) it with all its subfolders
-			if (event.button == MouseButton.LEFT && event.clicks == 2 && event.modifiers.has(Modifier.ALT))
-			{
-				TreeView t = (TreeView)widget;
-				TreeItem item = t.get_item_at(event.local_x, event.local_y);
-				int id = node_of(item);
-				if (id > 0 && model.tree.is_folder(id))
-				{
-					if (item.is_expanded())
-					{
-						collapse_all(t, &model, id);
-					}
-					else
-					{
-						expand_all(t, &model, id);
-					}
-					return raven::TRUE;
-				}
-			}
-			drag_armed = event.button == MouseButton.LEFT && event.clicks == 1
-				&& ((TreeView)widget).get_item_at(event.local_x, event.local_y) != raven::INVALID_ID;
-			drag_x = event.local_x;
-			drag_y = event.local_y;
-		case EventType.MOUSE_UP:
-			drag_armed = false;
-			raven::task_post(&populate_opened, null);
-		case EventType.MOUSE_MOVE:
-			if (drag_armed && math::abs(event.local_x - drag_x) + math::abs(event.local_y - drag_y) > DRAG_DISTANCE)
-			{
-				drag_armed = false;
-				// after this event: the tree has selected the pressed item by then
-				raven::task_post(&drag_out, null);
-			}
-		case EventType.KEY_UP:
-			raven::task_post(&populate_opened, null);  // → / Enter open folders too
-		case EventType.KEY_DOWN:
-			if (event.key == Key.SPACE)
-			{
-				dispatch({ .kind = TOGGLE_INCLUDE });
-				return raven::TRUE;
-			}
-			if (event.key == Key.DELETE && model.mode == PROJECT)
-			{
-				delete_selected_files();
-				return raven::TRUE;
-			}
-			if (event.key == Key.F2 && model.mode == PROJECT)
-			{
-				show_rename_dialog(model.focus > 0 ? model.focus : (model.selection.len() ? model.selection[0] : -1));
-				return raven::TRUE;
-			}
-			if (event.key == Key.A && event.modifiers.has(Modifier.CTRL))
-			{
-				dispatch({ .kind = SELECT_ALL });
-				return raven::TRUE;
-			}
-			if (event.key == Key.KP_MULTIPLY)
-			{
-				// * on the keypad (as in Explorer): everything below the selected folder
-				TreeView t = (TreeView)widget;
-				int id = t.get_selection_count() > 0 ? node_of(t.get_selection(0)) : -1;
-				if (model.focus > 0) id = model.focus;
-				if (id > 0 && !model.tree.is_folder(id)) id = model.tree.folder_of(id);
-				expand_all(t, &model, id);
-				return raven::TRUE;
-			}
-		default:
-			break;
-	}
-	return raven::FALSE;
-}
-
 <*
  Drops on the tree. Files from the file manager are added to the project in
  the folder under the pointer (highlighted while dragging). A drag of the
@@ -1512,27 +1020,25 @@ fn CInt tree_event(Id widget, Event* event, void* user_data)
 *>
 fn CInt tree_drop(Id target, DropEvent* event, void* user_data)
 {
-	TreeView t = (TreeView)target;
-	if (event.drag_type || is_own_drop(event)) return project_drop(t, event);
+	if (event.drag_type || is_own_drop(event)) return project_drop(event);
 	// the paths are only known once dropped: accept any drag from outside until then
-	TreeItem item = t.get_item_at(event.local_x, event.local_y);
-	int folder = model.mode == PROJECT ? model.tree.folder_of(node_of(item)) : 0;
+	int folder = model.mode == PROJECT ? model.tree.folder_of(flist.node_at(event.local_y)) : 0;
 	switch (event.phase)
 	{
 		case DropPhase.ENTER:
 		case DropPhase.MOVE:
 			if (folder > 0)
 			{
-				t.set_drop_highlight(tree_items[folder], false);
+				set_drop_highlight(folder, false);
 			}
 			else
 			{
-				t.set_drop_highlight(raven::INVALID_ID, true);
+				set_drop_highlight(0, true);
 			}
 		case DropPhase.LEAVE:
-			t.set_drop_highlight(raven::INVALID_ID, false);
+			set_drop_highlight(0, false);
 		case DropPhase.DROPPED:
-			t.set_drop_highlight(raven::INVALID_ID, false);
+			set_drop_highlight(0, false);
 			if (!event.path_count) return raven::FALSE;
 			dispatch_drop(event, folder);
 	}
@@ -1608,11 +1114,11 @@ fn bool is_own_drop(DropEvent* event)
  move there. Only their paths in the archive change, never the files on
  disk. A folder can't go inside itself: the drop is refused there.
 *>
-fn CInt project_drop(TreeView t, DropEvent* event)
+fn CInt project_drop(DropEvent* event)
 {
 	if (model.mode != PROJECT) return raven::FALSE;
 	if (event.drag_type && event.drag_type.str_view() != PROJECT_DRAG.str_view()) return raven::FALSE;
-	int folder = model.tree.folder_of(node_of(t.get_item_at(event.local_x, event.local_y)));
+	int folder = model.tree.folder_of(flist.node_at(event.local_y));
 	bool allowed = can_move_into(folder);
 	switch (event.phase)
 	{
@@ -1620,21 +1126,21 @@ fn CInt project_drop(TreeView t, DropEvent* event)
 		case DropPhase.MOVE:
 			if (!allowed)
 			{
-				t.set_drop_highlight(raven::INVALID_ID, false);
+				set_drop_highlight(0, false);
 				return raven::FALSE;
 			}
 			if (folder > 0)
 			{
-				t.set_drop_highlight(tree_items[folder], false);
+				set_drop_highlight(folder, false);
 			}
 			else
 			{
-				t.set_drop_highlight(raven::INVALID_ID, true);
+				set_drop_highlight(0, true);
 			}
 		case DropPhase.LEAVE:
-			t.set_drop_highlight(raven::INVALID_ID, false);
+			set_drop_highlight(0, false);
 		case DropPhase.DROPPED:
-			t.set_drop_highlight(raven::INVALID_ID, false);
+			set_drop_highlight(0, false);
 			if (!allowed)
 			{
 				model.set_message("Not moved: a folder can't go inside itself.");

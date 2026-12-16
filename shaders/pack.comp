@@ -1,0 +1,24 @@
+#version 460
+// Packs a float RGB tile (W x H x 3, host memory) into a padded fp16 tensor with `stride` channels.
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(push_constant, scalar) uniform PC {
+    F32Buf src;
+    F16Buf dst;
+    uint W;
+    uint H;
+    uint stride;
+} pc;
+
+void main()
+{
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.W || y >= pc.H) return;
+    uint s = (y * pc.W + x) * 3;
+    uint d = ((y + 1) * (pc.W + 2) + (x + 1)) * pc.stride;
+    pc.dst.d[d + 0] = float16_t(pc.src.d[s + 0]);
+    pc.dst.d[d + 1] = float16_t(pc.src.d[s + 1]);
+    pc.dst.d[d + 2] = float16_t(pc.src.d[s + 2]);
+}

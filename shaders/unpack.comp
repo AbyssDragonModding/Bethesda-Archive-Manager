@@ -1,0 +1,41 @@
+#version 460
+// Writes the network output as float RGB (host memory), at scale x the input size.
+//   mode 0: plain - out(X, Y) = t(X, Y, 0..2) of a padded tensor at full resolution.
+//   mode 1: pixel shuffle (SRVGGNetCompact) - t is a low resolution tensor with 3 * s * s channels,
+//           and the nearest upsampled input image is added (the residual of the network).
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(push_constant, scalar) uniform PC {
+    F16Buf t;
+    F32Buf base;    // original float RGB input (mode 1)
+    F32Buf dst;
+    uint W;         // low resolution interior width
+    uint H;
+    uint scale;
+    uint stride;    // channel stride of t
+    uint mode;
+} pc;
+
+void main()
+{
+    uint X = gl_GlobalInvocationID.x;
+    uint Y = gl_GlobalInvocationID.y;
+    uint OW = pc.W * pc.scale;
+    uint OH = pc.H * pc.scale;
+    if (X >= OW || Y >= OH) return;
+    uint o = (Y * OW + X) * 3;
+    if (pc.mode == 0u) {
+        uint s = ((Y + 1) * (OW + 2) + (X + 1)) * pc.stride;
+        for (uint c = 0; c < 3; c++) pc.dst.d[o + c] = float(pc.t.d[s + c]);
+    } else {
+        uint x = X / pc.scale;
+        uint y = Y / pc.scale;
+        uint sub = (Y % pc.scale) * pc.scale + (X % pc.scale);
+        uint s = ((y + 1) * (pc.W + 2) + (x + 1)) * pc.stride;
+        uint b = (y * pc.W + x) * 3;
+        uint ss = pc.scale * pc.scale;
+        for (uint c = 0; c < 3; c++)
+            pc.dst.d[o + c] = float(pc.t.d[s + c * ss + sub]) + pc.base.d[b + c];
+    }
+}

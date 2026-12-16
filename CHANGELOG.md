@@ -5,6 +5,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-16
+
+### Added
+
+- **Upscale textures with AI.** Right-click textures in an archive or a project › **Upscale with AI…** makes them two or four times bigger with the Real-ESRGAN AI model, adding detail instead of blur, and writes them as new `.dds` files in a folder you pick. **Build Archive…** can upscale a project's textures on the way into the archive too. Choose **Fast** or **Quality**, **2x** or **4x**, and whether transparency is upscaled by the AI or just enlarged. Normal maps stay valid normal maps, grey maps stay grey, packed mask maps are upscaled channel by channel, and flow maps are only enlarged. It all runs locally on your own graphics card: nothing is uploaded, there's no account or online service, and it works offline. It needs an NVIDIA RTX graphics card on Windows or Linux; elsewhere the option is greyed out with the reason. On the command line: `--ai fast|quality`, `--ai-scale 2|4` and `--ai-alpha ai|lanczos`.
+
+- **Archives are built the way Cathedral Assets Optimizer builds them.** New projects now pack a mod the way CAO does, so it loads like the mods people are used to:
+  - **Textures get their own archive** in Skyrim SE, Fallout 4 and Starfield: `MyMod.bsa` and `MyMod - Textures.bsa`, or `MyMod - Main.ba2` and `MyMod - Textures.ba2`. Name the archive after your plugin when **Build Archive…** asks, and the other one is named to match. Turn off **Textures in Their Own Archive** to put everything in one archive. Older games always get one archive, as they only load one per plugin.
+  - **Very big mods are split** before an archive gets too large for the game: at 2000 MB for a `.bsa` and 4000 MB for a `.ba2`. The next archives are numbered (`MyMod1.bsa`, `MyMod1 - Textures.bsa` …). Each needs a plugin with its own name, such as `MyMod1.esp`, for the game to load it.
+  - **Sounds, voices, lip files, compiled scripts, strings and menus are stored uncompressed**, as the game reads them.
+  - **Files the game doesn't read from archives are left out** (dimmed in the list): plugins, other archives, readmes and anything else at the top of the folder, `.json` and `.mp3` files, and the `SKSE`, `F4SE`, `MCM` and `fomod` folders. Select one and press **Space** to pack it anyway.
+  - **Choose Options From Contents** sets each `.bsa`'s options from what it holds: Retain Strings for meshes, Embed File Names for textures (as Bethesda's own texture archives), and the sound file names kept for sounds. Turn it off to set them yourself.
+  - **Textures the game already reads are packed as they are.** When processing textures, a texture already compressed in a format the game reads, with all its mipmaps, is no longer converted again, so it loses no quality. Only uncompressed textures, ones in a format the game can't use, ones missing mipmaps, and downscaled ones are converted. Turn off **Keep textures the game already reads as they are** to convert them all (`--convert-all` on the command line).
+  - Projects saved with an older BAM still build one archive with the options they had.
+  - On the command line, `--build` splits like CAO too; add `--one-archive` after the target for a single archive.
+
+- **Choose how textures are shrunk.** When you downscale textures while building, the new **Downscale filter** picks how the pixels are blended: Bicubic Mitchell (the default, as before), Bicubic Catmull-Rom, Lanczos 2 and 3, Kaiser (sharper), Bilinear, Box, Gaussian and Cubic B-spline (softer), or Point for hard pixel edges. The **Mipmap filter** offers the same list. On the command line, `--resample NAME` sets the downscale filter (for example `--resample LANCZOS3`) and `--filter NAME` the mipmaps'.
+
+### Changed
+
+- **A clearer file list.** Each file now shows its name with its full path underneath, and the texture type (Diffuse, Normal …) sits on the right of the row. Folders have rows of the same height, so the list stays even.
+
+### Fixed
+
+- **Projects work on Linux.** In a project made from a folder whose files have capital letters in their names (a Mod Organizer 2 `mods` folder, for example), every file showed 0 B and opening one said "file not found". BAM now finds each file under its real name, so previews, opening files and building the archive work. Projects saved with 1.2.2 open fine too, and projects keep working when moved between Windows and Linux.
+- **No more games listed twice after uninstalling.** Uninstalling a game can leave its Data folder behind when it holds Creation Club content or mods. BAM listed that leftover as a second copy of the game (for example two "Skyrim SE (Steam)"). A game is now only listed when its exe is there; games you add by hand with **+ Add Game…** are always kept.
+- **Double-clicking a `.bsa` or `.ba2` in a project opens it in BAM**, where you can look inside and use **Extract Selected**, instead of handing it to another program.
+
 ## [1.2.2] - 2026-12-09
 
 ### Added
@@ -129,7 +157,8 @@ First release.
 - Create archives for any supported game, with projects to rebuild them in one click and optional texture optimisation while building.
 - New-folder keyboard shortcut in projects.
 
-[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/AbyssDragonModding/Bethesda-Archive-Manager/compare/v1.1.2...v1.2.0

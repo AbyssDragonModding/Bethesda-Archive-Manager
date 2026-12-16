@@ -1,6 +1,6 @@
 module bam_tests;
 import std::io, std::io::file, std::io::path, std::os::env, std::collections::list;
-import bam::core::filetree, bam::core::project, bam::formats, bam::textures;
+import bam::core::filetree, bam::core::project, bam::formats, bam::textures, bam::platform;
 
 const String[*] PATHS = {
 	"textures\\armor\\iron.dds",
@@ -122,10 +122,10 @@ fn void project_renames_and_removes_files() @test
 		pr.init();
 		defer pr.free();
 		pr.source = "C:\\Mod";
-		pr.files.push({ "meshes\\iron.nif", 1, true, "", AUTO });
-		pr.files.push({ "textures\\armor\\iron.dds", 2, true, "", NORMAL });
-		pr.files.push({ "textures\\armor\\iron_n.dds", 3, true, "D:\\Work\\n.dds", AUTO });
-		pr.files.push({ "textures\\other.dds", 4, true, "", AUTO });
+		pr.files.push({ "meshes\\iron.nif", 1, true, "", AUTO, "" });
+		pr.files.push({ "textures\\armor\\iron.dds", 2, true, "", NORMAL, "" });
+		pr.files.push({ "textures\\armor\\iron_n.dds", 3, true, "D:\\Work\\n.dds", AUTO, "" });
+		pr.files.push({ "textures\\other.dds", 4, true, "", AUTO, "" });
 
 		// a file: the new name, its bytes still read from where they were, its tag kept
 		assert(pr.rename("textures\\armor\\iron.dds", "Steel.dds", false)!! == 1);
@@ -164,7 +164,7 @@ fn void project_makes_empty_folders() @test
 		pr.init();
 		defer pr.free();
 		pr.source = "C:\\Mod";
-		pr.files.push({ "textures\\armor\\iron.dds", 1, true, "", AUTO });
+		pr.files.push({ "textures\\armor\\iron.dds", 1, true, "", AUTO, "" });
 
 		// made where asked, lower case like every archive path; taken and bad names refused
 		assert(pr.add_folder("textures", "New Folder")!! == "textures\\new folder");
@@ -227,10 +227,10 @@ fn void project_moves_items_between_folders() @test
 		pr.init();
 		defer pr.free();
 		pr.source = dir;
-		pr.files.push({ "meshes\\iron.nif", 1, true, "", AUTO });
-		pr.files.push({ "textures\\armor\\iron.dds", 2, true, "", NORMAL });
-		pr.files.push({ "textures\\armor\\iron_n.dds", 3, true, "D:\\Work\\n.dds", AUTO });
-		pr.files.push({ "textures\\other.dds", 4, true, "", AUTO });
+		pr.files.push({ "meshes\\iron.nif", 1, true, "", AUTO, "" });
+		pr.files.push({ "textures\\armor\\iron.dds", 2, true, "", NORMAL, "" });
+		pr.files.push({ "textures\\armor\\iron_n.dds", 3, true, "D:\\Work\\n.dds", AUTO, "" });
+		pr.files.push({ "textures\\other.dds", 4, true, "", AUTO, "" });
 		pr.folders.push("textures\\armor\\empty");
 		pr.folders.push("decals");
 
@@ -263,7 +263,7 @@ fn void project_moves_items_between_folders() @test
 		assert(pr.folders[0] == "armor\\empty");
 
 		// a name already taken in the folder: nothing moves
-		pr.files.push({ "meshes\\other.dds", 5, true, "", AUTO });
+		pr.files.push({ "meshes\\other.dds", 5, true, "", AUTO, "" });
 		String[2] two = { "textures\\other.dds", "meshes\\iron.nif" };
 		bool[2] two_flags = { false, false };
 		assert(@catch(pr.move(&two, &two_flags, "meshes")) == project::NAME_TAKEN);
@@ -278,6 +278,93 @@ fn void project_moves_items_between_folders() @test
 		assert(pr.files[3].path == "decals\\other.dds");
 		assert(pr.files[3].origin == formats::path_join(tmem, dir, "textures\\other.dds"));
 		assert(pr.dirty);
+		path::rmtree(p)!!;
+	};
+}
+
+// ---------------------------------------------------------------- a project of mod folders with mixed-case names (Linux)
+
+const String[*] MOD_FILES = {
+	"Arena - Markarth Side Town/Textures/Clutter/Bench2_N.dds",
+	"Arena - Markarth Side Town/meta.ini",
+	"Arena - Markarth Side Town/Arena - Markarth Side.esp",
+	"Arena - Markarth Side Town/Arena - Markarth Side.bsa",
+	"- Skyrim 202X - 2K/Meshes/_BYOH/Clutter/ClayPileM01.nif",
+};
+
+fn void project_finds_mixed_case_files() @test
+{
+	@pool()
+	{
+		String dir = formats::path_join(tmem, env::tget_var("TEMP") ?? ".", "bam_test_mixed_case");
+		Path p = path::tnew(dir)!!;
+		if (file::is_dir(dir)) path::rmtree(p)!!;
+		foreach (i, f : MOD_FILES)
+		{
+			String full = formats::path_join(tmem, dir, f);
+			path::mkdir(formats::split_dir(full.treplace("/", "\\"))[0], true)!!;
+			file::save(full, string::tformat("%*s", (int)i + 1, ""))!!;   // i + 1 bytes
+		}
+
+		// staging a folder: archive paths in lower case, bytes read from the names on disk
+		Project pr;
+		pr.init();
+		defer pr.free();
+		pr.stage_folder(dir)!!;
+		assert(pr.files.len() == MOD_FILES.len);
+		foreach (&f : pr.files)
+		{
+			assert(f.path == f.path.to_lower_tcopy(), "archive paths are lower case");
+			assert(file::exists(pr.location(f, tmem)), "found on disk");
+			assert(f.size > 0, "size read from the file on disk");
+		}
+		assert(pr.files[0].path == "- skyrim 202x - 2k\\meshes\\_byoh\\clutter\\claypilem01.nif");
+
+		// saved and loaded again (also how a project made on Windows opens on Linux)
+		String manifest = formats::path_join(tmem, dir, "mods.bamproj");
+		pr.save(manifest)!!;
+		String text = (String)file::load_temp(manifest)!!;
+		assert(text.contains("+- Skyrim 202X - 2K\\Meshes\\_BYOH\\Clutter\\ClayPileM01.nif\n"), "names saved as on disk");
+		Project back;
+		back.init();
+		defer back.free();
+		back.load(manifest)!!;
+		assert(back.files.len() == MOD_FILES.len);
+		foreach (i, &f : back.files)
+		{
+			assert(f.path == pr.files[i].path);
+			assert(f.size == pr.files[i].size);
+			assert(file::exists(back.location(f, tmem)));
+		}
+
+		// a project saved by 1.2.2: every path in lower case, \ separated
+		DString old;
+		old.tinit();
+		old.appendf("[project]\nversion=1\nname=mods\ntarget=SKYRIM_SE\nsource=%s\n[files]\n", dir);
+		foreach (&f : pr.files) old.appendf("+%s\n", f.path);
+		old.append("[tags]\nnormal arena - markarth side town\\textures\\clutter\\bench2_n.dds\n");
+		String legacy = formats::path_join(tmem, dir, "old.bamproj");
+		file::save(legacy, old.str_view())!!;
+		Project before;
+		before.init();
+		defer before.free();
+		before.load(legacy)!!;
+		foreach (i, &f : before.files)
+		{
+			assert(f.path == pr.files[i].path);
+			assert(file::exists(before.location(f, tmem)), "lower-case paths found whatever the case on disk");
+			assert(f.size == pr.files[i].size);
+		}
+		foreach (&f : before.files) if (f.path.ends_with("bench2_n.dds")) assert(f.tag == NORMAL);
+
+		// the lookup on its own, on any system: the case as it is on disk
+		NocaseLookup lookup;
+		lookup.init();
+		defer lookup.free();
+		assert(lookup.find(tmem, dir, "arena - markarth side town/textures/clutter/bench2_n.dds")!! ==
+			"Arena - Markarth Side Town\\Textures\\Clutter\\Bench2_N.dds");
+		assert(lookup.find(tmem, dir, "ARENA - MARKARTH SIDE TOWN\\META.INI")!! == "Arena - Markarth Side Town\\meta.ini");
+		assert(@catch(lookup.find(tmem, dir, "arena - markarth side town\\textures\\missing.dds")));
 		path::rmtree(p)!!;
 	};
 }

@@ -5,6 +5,9 @@
 #   Bethesda-Archive-Manager-<tag>-linux-x64.zip    flat folder (needs glibc 2.43+, X11 or XWayland)
 #   Bethesda-Archive-Manager-<tag>-macos.zip        "Bethesda Archive Manager.app", Apple silicon + Intel
 #
+# The Windows and Linux zips also hold models/: the AI upscaling weights (*.tuw, from git)
+# and their licence. macOS has no Vulkan driver for them, so its zip leaves them out.
+#
 # The launcher updates installs from these releases: it reads /releases/latest, downloads
 # the zip of its own system (src/update/update.c3: asset_name, ZIP_PREFIX), checks it
 # against the SHA-256 GitHub publishes for every asset ("digest" in the API), and reads
@@ -73,6 +76,10 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item "build\release\$env:APP.exe", "build\release\$env:APP-Launcher.exe", "build\release\raven.dll", README.md, LICENSE $dir
           Copy-Item lib\raven.c3l\LICENSE "$dir\LICENSE-raven"
+          # AI upscaling weights (src/upscale: found in models\ beside the exe)
+          if (-not (Test-Path models\realesr-general-x4v3.tuw) -or -not (Test-Path models\realesrgan-x4plus.tuw)) { throw "the AI models are missing from models\" }
+          New-Item -ItemType Directory -Force "$dir\models" | Out-Null
+          Copy-Item models\*.tuw, models\LICENSE-Real-ESRGAN "$dir\models"
           # The installed version, read by the launcher to decide whether to update
           # (a dev-... build has none it can read, so it is never updated).
           Set-Content -Path "$dir\version.txt" -Value $version -Encoding ascii
@@ -160,6 +167,9 @@ jobs:
           mkdir -p "$dir"
           cp "build/release/$APP" "build/release/$APP-Launcher" build/release/libraven.so.0 README.md LICENSE "$dir/"
           cp lib/raven.c3l/LICENSE "$dir/LICENSE-raven"
+          # AI upscaling weights (src/upscale: found in models/ beside the exe)
+          mkdir -p "$dir/models"
+          cp models/realesr-general-x4v3.tuw models/realesrgan-x4plus.tuw models/LICENSE-Real-ESRGAN "$dir/models/"
           chmod 755 "$dir/$APP" "$dir/$APP-Launcher"
           printf '%s\n' "$version" > "$dir/version.txt"
 

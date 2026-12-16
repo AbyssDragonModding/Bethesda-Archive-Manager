@@ -12,6 +12,7 @@ import bam::formats, bam::formats::bin, bam::formats::codec;
 const uint TES4_INCLUDE_DIR_NAMES = 0x1;
 const uint TES4_INCLUDE_FILE_NAMES = 0x2;
 const uint TES4_COMPRESSED = 0x4;
+const uint TES4_RETAIN_FILE_NAMES = 0x10;
 const uint TES4_RETAIN_STRINGS = 0x80;
 const uint TES4_EMBED_NAMES = 0x100;
 const uint TES4_SIZE_TOGGLE = 0x40000000;
@@ -412,6 +413,7 @@ fn uint tes4_archive_flags(Builder* b)
 	uint flags = TES4_INCLUDE_DIR_NAMES | TES4_INCLUDE_FILE_NAMES;
 	if (b.opt.compress) flags |= TES4_COMPRESSED;
 	if (b.opt.retain_strings) flags |= TES4_RETAIN_STRINGS;
+	if (b.opt.retain_names) flags |= TES4_RETAIN_FILE_NAMES;
 	if (b.opt.embed_names && b.opt.target.version() >= 104) flags |= TES4_EMBED_NAMES;
 	return flags;
 }

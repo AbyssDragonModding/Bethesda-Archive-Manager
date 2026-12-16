@@ -101,6 +101,9 @@ struct BuildOptions
 	bool retain_strings; // TES4: keep names in memory at startup
 	bool embed_names;    // TES4 v104+: full path stored before each file's data
 	bool align_blocks;   // pad file data to 16 byte boundaries
+	bool split_textures; // a set of archives as CAO makes it: textures in their own (split.c3)
+	bool auto_flags;     // TES4: retain strings / embed names / retain file names from what the archive holds, as CAO
+	bool retain_names;   // TES4: "retain file names" (0x10); set by auto_flags for sounds
 }
 
 struct ChunkPlan
@@ -194,6 +197,7 @@ fn void? Builder.layout(&self)
 			bsa::tes3_sort(self);
 			self.data_start = bsa::tes3_header_size(self);
 		case !t.is_ba2():
+			if (self.opt.auto_flags) self.auto_flags();
 			bsa::tes4_sort(self);
 			self.data_start = bsa::tes4_header_size(self);
 		default:
@@ -201,23 +205,22 @@ fn void? Builder.layout(&self)
 	}
 }
 
-fn bool compressible(String path)
+<*
+ The flags CAO (btu) gives a BSA, from what it holds: retain strings with
+ meshes, embedded names with textures (as Bethesda's texture archives),
+ retain file names with sounds.
+*>
+fn void Builder.auto_flags(&self) @private
 {
-	String ext = split_ext(split_dir(path)[1])[1];
-	switch (ext)
-	{
-		case ".wav":
-		case ".xwm":
-		case ".fuz":
-		case ".ogg":
-		case ".mp3":
-		case ".bik":
-		case ".wem":
-			return false;
-		default:
-			return true;
-	}
+	uint content = 0;
+	foreach (&item : self.items) content |= bsa::tes4_file_flag(item.path);
+	self.opt.retain_strings = (content & 0x1) != 0;
+	self.opt.embed_names = (content & 0x2) != 0 && self.opt.target.version() >= 104;
+	self.opt.retain_names = (content & (0x8 | 0x10)) != 0;
 }
+
+<* Sounds, scripts, strings … are stored: the game streams or reads them whole (split.c3). *>
+fn bool compressible(String path) => !is_incompressible(path) && split_ext(split_dir(path)[1])[1] != ".mp3";
 
 <* Reads and compresses one item. Thread safe. *>
 fn Packed? Builder.pack(&self, sz index, Allocator allocator)

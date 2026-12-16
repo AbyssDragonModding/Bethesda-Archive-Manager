@@ -15,11 +15,13 @@ import std::io, std::io::file, std::io::path, std::thread, std::atomic, std::tim
 import std::collections::list, std::collections::map, std::os::process, std::os::env, std::sort, std::time::clock;
 import bam::formats::dds;
 import bam::formats, bam::core::threading, bam::core::project, bam::diagnostics, bam::textures, bam::meshes;
+import bam::upscale, bam::upscale::gpu;
 
 enum JobKind : char
 {
 	EXTRACT,
 	BUILD,
+	UPSCALE,   // AI upscale of selected textures into a folder (start_upscale)
 }
 
 enum JobState : int
@@ -28,6 +30,25 @@ enum JobState : int
 	DONE,
 	FAILED,
 	CANCELLED,
+}
+
+<* A project file to pack: its path in the archive and where its bytes are (heap). *>
+struct BuildSource
+{
+	String path;
+	String source;
+	TexTag tag;
+	ulong size;
+}
+
+<* A texture to upscale: an entry of an open archive, or a project's file on disk. *>
+struct UpscaleSource
+{
+	Archive* archive;   // null: `file`
+	sz index;
+	String file;        // heap ("" for an archive entry)
+	String path;        // its path in the archive or project (heap): where it goes under out_dir
+	TexTag tag;
 }
 
 <* One file to extract: an entry of an open archive. *>
@@ -67,9 +88,14 @@ struct Job
 	Atomic{int} related_added;
 	Atomic{int} related_missing;
 	String missing_example;       // the first file not found (heap, "" none)
-	// build
+	// build: one archive after the other (a set split like CAO's: main, textures, numbered ones)
 	Builder builder;
-	String out_path;
+	String out_path;              // the archive being written
+	List{BuildSource} sources;    // the project's included files
+	List{ArchivePlan} plans;      // which sources go in which archive
+	List{String} outs;            // where each archive of `plans` goes (heap)
+	Atomic{int} part;             // the archive being written, 0 based
+	sz written;                   // archives finished
 	List{Packed} window;
 	sz window_base;
 	// build: textures processed before packing (TextureSettings), into tex_dir
@@ -83,6 +109,8 @@ struct Job
 	Atomic{int} tex_converted;
 	Atomic{int} tex_unchanged;
 	Atomic{int} tex_skipped;
+	// upscale: the textures, into out_dir (tex: the settings, tex.ai on)
+	List{UpscaleSource} upscale;
 }
 
 enum BuildPhase : int
@@ -125,13 +153,27 @@ fn void Job.free(&self)
 	self.own_archives.free();
 	if (self.missing_example.len) free(self.missing_example.ptr);
 	if (self.kind == BUILD) self.builder.free();
+	foreach (&src : self.sources)
+	{
+		free(src.path.ptr);
+		free(src.source.ptr);
+	}
+	self.sources.free();
+	formats::free_plans(&self.plans);
+	foreach (o : self.outs) free(o.ptr);
+	self.outs.free();
 	foreach (p : self.tex_paths) free(p.ptr);
 	self.tex_paths.free();
 	self.tex_items.free();
 	self.item_tags.free();
+	foreach (&u : self.upscale)
+	{
+		if (u.file.len) free(u.file.ptr);
+		free(u.path.ptr);
+	}
+	self.upscale.free();
 	if (self.tex_dir.len) free(self.tex_dir.ptr);
 	if (self.out_dir.len) free(self.out_dir.ptr);
-	if (self.out_path.len) free(self.out_path.ptr);
 	if (self.first_error_item.len) free(self.first_error_item.ptr);
 	mem::free(self);
 }
@@ -514,17 +556,23 @@ fn int run_worker(String out_dir, String list_file)
 // ---------------------------------------------------------------- archive build
 
 <*
- Packs the project's included files into `out_path`. With `tex`, the .dds
+ Packs the project's included files. `out_path` is the archive the user
+ chose. With `split_textures` (BuildOptions), the files are spread over a
+ set of archives named after it, as CAO does (split.c3): "<Name>.bsa" and
+ "<Name> - Textures.bsa", or "<Name> - Main.ba2" and "<Name> - Textures.ba2",
+ numbered when one is full. Without it, everything goes in `out_path`,
+ followed by numbered archives only if it is full. With `tex`, the .dds
  files go through the texture processing first (into a temporary folder).
 *>
 fn Job*? start_build(Project* p, String out_path, TextureSettings* tex = null)
 {
 	Job* job = mem::new(Job);
 	job.init(BUILD);
-	job.out_path = out_path.copy(mem);
 	job.tex_items.init(mem);
 	job.tex_paths.init(mem);
 	job.item_tags.init(mem);
+	job.sources.init(mem);
+	job.outs.init(mem);
 	if (tex)
 	{
 		job.process_textures = true;
@@ -532,21 +580,37 @@ fn Job*? start_build(Project* p, String out_path, TextureSettings* tex = null)
 	}
 	job.builder.init(p.options);
 	job.window.init(mem);
-	foreach (&f : p.files)
+	@pool()
 	{
-		if (!f.included) continue;
-		String src = p.location(f, tmem);
-		if (catch err = job.builder.add(f.path, src))
+		List{String} paths;
+		paths.init(tmem);
+		List{ulong} sizes;
+		sizes.init(tmem);
+		foreach (&f : p.files)
 		{
-			job.record_error(err, f.path);
-			continue;
+			if (!f.included) continue;
+			String src = p.location(f, tmem);
+			long size = file::get_size(src) ?? f.size;
+			job.sources.push({ f.path.copy(mem), src.copy(mem), f.tag, (ulong)size });
+			paths.push(f.path);
+			sizes.push((ulong)size);
 		}
-		job.item_tags.push(f.tag);
-	}
-	job.total.store(job.builder.items.len());
+		bool split = p.options.split_textures && p.options.target.can_split();
+		job.plans = formats::plan_archives(mem, p.options.target, paths.array_view(), sizes.array_view(),
+			split, formats::max_archive_size(p.options.target), skip_left_out: false);
+		foreach (k, &plan : job.plans)
+		{
+			job.outs.push(formats::plan_path(mem, out_path, plan, split, k == 0));
+		}
+	};
+	job.out_path = job.outs.len() ? job.outs[0] : "";
+	job.total.store(job.sources.len());
 	(void)job.thread.create(&build_main, job);
 	return job;
 }
+
+<* How many archives the build makes. *>
+fn sz Job.archive_count(&self) => self.plans.len();
 
 fn void pack_one(void* ctx, sz i) @private
 {
@@ -576,44 +640,87 @@ fn int build_main_body(void* arg) @private
 {
 	Job* job = arg;
 	threading::lower_thread_priority();
-	diagnostics::set_activity("building", job.out_path);
 	defer diagnostics::set_activity("idle", "");
 	defer job.window.free();
-	if (job.errors.load())
+	if (!job.plans.len())
 	{
+		job.record_error(formats::NOTHING_TO_BUILD, "project");
 		job.finish(FAILED);
 		return 0;
 	}
-	Builder* b = &job.builder;
-	if (job.process_textures)
+	foreach (k, &plan : job.plans)
 	{
-		defer job.remove_texture_dir();
-		job.prepare_textures();
-		if (job.batch.is_cancelled() || job.errors.load())
+		job.part.store((int)k);
+		job.out_path = job.outs[k];
+		diagnostics::set_activity("building", job.out_path);
+		job.done.store(0);
+		job.bytes.store(0);
+		job.total.store(plan.files.len());
+		job.start_part(plan);
+		if (!job.errors.load() && job.process_textures)
 		{
-			job.finish(job.batch.is_cancelled() ? CANCELLED : FAILED);
+			job.prepare_textures();
+		}
+		JobState state = job.batch.is_cancelled() ? CANCELLED : (job.errors.load() ? FAILED : job.pack_all());
+		job.end_part();
+		if (state != RUNNING)
+		{
+			// a set is used whole: take back the archives already written
+			for (sz i = 0; i < job.written; i++) (void)file::delete(job.outs[i]);
+			job.finish(state);
 			return 0;
 		}
-		return job.pack_all();
+		job.written++;
 	}
-	return job.pack_all();
+	job.finish(DONE);
+	return 0;
 }
 
-fn int Job.pack_all(&self) @private
+<* Loads the builder with the files of one archive of the set. *>
+fn void Job.start_part(&self, ArchivePlan* plan) @private
+{
+	BuildOptions opt = self.builder.opt;
+	opt.target = plan.target;
+	self.builder.free();
+	self.builder.init(opt);
+	foreach (i : plan.files)
+	{
+		BuildSource* src = self.sources.get_ref(i);
+		if (catch err = self.builder.add(src.path, src.source))
+		{
+			self.record_error(err, src.path);
+			continue;
+		}
+		self.item_tags.push(src.tag);
+	}
+}
+
+<* Forgets the processed textures of the archive just written. *>
+fn void Job.end_part(&self) @private
+{
+	self.remove_texture_dir();
+	foreach (p : self.tex_paths) free(p.ptr);
+	self.tex_paths.clear();
+	self.tex_items.clear();
+	self.item_tags.clear();
+	if (self.tex_dir.len) free(self.tex_dir.ptr);
+	self.tex_dir = "";
+}
+
+<* Writes the builder's archive to out_path. RUNNING: written; else how it ended. *>
+fn JobState Job.pack_all(&self) @private
 {
 	Job* job = self;
 	Builder* b = &job.builder;
 	if (catch err = b.layout())
 	{
-		job.record_error(err, "layout");
-		job.finish(FAILED);
-		return 0;
+		job.record_error(err, job.out_path);
+		return FAILED;
 	}
 	if (catch err = b.begin(job.out_path))
 	{
 		job.record_error(err, job.out_path);
-		job.finish(FAILED);
-		return 0;
+		return FAILED;
 	}
 	sz n = b.items.len();
 	sz window = math::max((sz)4, (sz)threading::pool().worker_count() * 4);
@@ -643,17 +750,14 @@ fn int Job.pack_all(&self) @private
 		b.free();
 		(void)file::delete(job.out_path);
 		b.init(b.opt); // keep free() in Job.free() valid
-		job.finish(job.batch.is_cancelled() ? CANCELLED : FAILED);
-		return 0;
+		return job.batch.is_cancelled() ? CANCELLED : FAILED;
 	}
 	if (catch err = b.finish())
 	{
 		job.record_error(err, job.out_path);
-		job.finish(FAILED);
-		return 0;
+		return FAILED;
 	}
-	job.finish(DONE);
-	return 0;
+	return RUNNING;
 }
 
 // ---------------------------------------------------------------- texture processing
@@ -690,6 +794,7 @@ fn void Job.prepare_textures(&self) @private
 	self.bytes.store(0);
 	self.total.store(self.tex_items.len());
 	threading::pool().parallel_for(self.tex_items.len(), &texture_one, self, &self.batch);
+	if (self.tex.ai.on) upscale::release_gpu();
 	diagnostics::log_info(string::tformat("textures: %d converted, %d already as wanted, %d kept (unsupported)",
 		self.tex_converted.load(), self.tex_unchanged.load(), self.tex_skipped.load()));
 	self.phase.store((int)BuildPhase.PACKING);
@@ -701,7 +806,8 @@ fn void Job.prepare_textures(&self) @private
 fn void texture_one(void* ctx, sz k) @private
 {
 	Job* job = ctx;
-	if (job.batch.is_cancelled()) return;
+	// an error fails the build: the textures left are not worth processing
+	if (job.batch.is_cancelled() || job.errors.load()) return;
 	BuildItem* item = job.builder.items.get_ref(job.tex_items[k]);
 	@pool()
 	{
@@ -712,9 +818,16 @@ fn void texture_one(void* ctx, sz k) @private
 			return;
 		}
 		job.bytes.add(raw.len);
-		Processed? r = textures::process(item.path, raw, &job.tex, mem, job.item_tags[job.tex_items[k]]);
+		Processed? r = textures::process(item.path, raw, &job.tex, mem, job.item_tags[job.tex_items[k]], &job.batch);
 		if (catch err = r)
 		{
+			if (err == gpu::CANCELLED) return;
+			// no GPU to upscale with: the build stops and says why, rather than packing the originals
+			if (upscale::is_gpu_fault(err))
+			{
+				job.record_error(err, item.path);
+				return;
+			}
 			// a texture that cannot be rebuilt goes in as it is
 			diagnostics::log_error(err, item.path);
 			job.tex_skipped.add(1);
@@ -755,5 +868,110 @@ fn void Job.remove_texture_dir(&self) @private
 	@pool()
 	{
 		if (try p = path::tnew(self.tex_dir)) (void)path::rmdir(p);
+	};
+}
+
+// ---------------------------------------------------------------- AI upscale
+
+<*
+ Upscales `items` with `tex` (tex.ai on) and writes each as DDS under
+ `out_dir` at its path in the archive or project (a Data folder ready to
+ use). The archives must stay open until the job is freed. The GPU work
+ runs on bam::upscale's own thread; the pool's workers decode, then build
+ the mipmaps and compress, while the GPU runs the next texture.
+*>
+fn Job* start_upscale(UpscaleSource[] items, String out_dir, TextureSettings* tex)
+{
+	Job* job = mem::new(Job);
+	job.init(UPSCALE);
+	job.tex = *tex;
+	job.tex.ai.on = true;
+	job.out_dir = out_dir.copy(mem);
+	job.upscale.init(mem);
+	foreach (it : items)
+	{
+		job.upscale.push({ it.archive, it.index, it.file.len ? it.file.copy(mem) : "", it.path.copy(mem), it.tag });
+	}
+	job.total.store(items.len);
+	job.phase.store((int)BuildPhase.TEXTURES);
+	(void)job.thread.create(&upscale_main, job);
+	return job;
+}
+
+fn int upscale_main(void* arg) @private
+{
+	int result;
+	@pool_init(mem, 1024 * 1024)
+	{
+		Job* job = arg;
+		threading::lower_thread_priority();
+		diagnostics::set_activity("upscaling textures", job.out_dir);
+		threading::pool().parallel_for(job.upscale.len(), &upscale_one, job, &job.batch);
+		upscale::release_gpu();
+		diagnostics::set_activity("idle", "");
+		diagnostics::log_info(string::tformat("upscale: %d upscaled, %d kept out (see above)", job.tex_converted.load(), job.tex_skipped.load()));
+		job.finish(job.batch.is_cancelled() ? CANCELLED : (job.errors.load() ? FAILED : DONE));
+	};
+	return result;
+}
+
+fn void upscale_one(void* ctx, sz k) @private
+{
+	Job* job = ctx;
+	if (job.batch.is_cancelled() || job.errors.load()) return;
+	UpscaleSource* it = job.upscale.get_ref(k);
+	@pool()
+	{
+		char[]? raw = it.archive ? it.archive.read(tmem, it.index) : file::load(tmem, it.file);
+		if (catch err = raw)
+		{
+			job.record_error(err, it.path);
+			return;
+		}
+		job.bytes.add(raw.len);
+		Processed? r = textures::process(it.path, raw, &job.tex, mem, it.tag, &job.batch);
+		if (catch err = r)
+		{
+			if (err == gpu::CANCELLED) return;
+			if (upscale::is_gpu_fault(err))
+			{
+				job.record_error(err, it.path);
+				return;
+			}
+			// this one texture can't be upscaled (too large, damaged): the others go on
+			diagnostics::log_error(err, it.path);
+			job.tex_skipped.add(1);
+			job.done.add(1);
+			return;
+		}
+		if (r.outcome != CONVERTED)
+		{
+			diagnostics::log_info(string::tformat("texture not upscaled: %s (%s, %s)", it.path, r.reason, dds::format_name(r.dxgi)));
+			job.tex_skipped.add(1);
+			job.done.add(1);
+			return;
+		}
+		defer free(r.data.ptr);
+		String out = formats::path_join(tmem, job.out_dir, it.path);
+		String folder = out;
+		while (folder.len && folder[^1] != '/' && folder[^1] != '\\') folder = folder[:^1];
+		if (folder.len > 1 && !file::is_dir(folder[:^1]))
+		{
+			if (catch err = path::mkdir(folder[:^1], true))
+			{
+				job.record_error(err, folder[:^1]);
+				return;
+			}
+		}
+		formats::disk_writes.add(1);
+		fault err = @catch(file::save(out, r.data));
+		formats::disk_writes.sub(1);
+		if (err)
+		{
+			job.record_error(err, out);
+			return;
+		}
+		job.tex_converted.add(1);
+		job.done.add(1);
 	};
 }

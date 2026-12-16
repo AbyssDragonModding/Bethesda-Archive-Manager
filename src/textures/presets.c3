@@ -141,19 +141,24 @@ struct TextureSettings
 {
 	TexGame game;
 	char downscale;          // 0 keep size, 1 = 50%, 2 = 25%, 3 = 12.5%
-	Filter filter;
+	Filter downscale_filter; // the downscale itself (with downscale > 0)
+	Filter filter;           // the mipmaps
 	bool separate_alpha;     // filter alpha on its own (textures with alpha)
 	bool downscale_ui;       // UI / HUD are kept at full size unless this is on
 	bool write_srgb;         // sRGB maps (not UI) get the _SRGB DXGI format (DX10 header)
+	bool keep_compatible;    // as CAO: block-compressed textures the game reads are kept unless downscaled (game_reads)
 	Rule[MapKind::len] rules;
+	AiUpscale ai;            // AI upscaling on the GPU (ai.c3); off unless picked, and then no downscale
 }
 
 <* The defaults for a game. *>
 fn TextureSettings defaults_for(TexGame game)
 {
-	TextureSettings s = { .game = game, .filter = MITCHELL, .separate_alpha = true };
+	TextureSettings s = { .game = game, .downscale_filter = MITCHELL, .filter = MITCHELL, .separate_alpha = true };
 	// Starfield's colour maps are flagged sRGB; the older engines read them as UNORM
 	s.write_srgb = game == STARFIELD;
+	// Cathedral Assets Optimizer converts only what the game can't use well: re-encoding costs quality
+	s.keep_compatible = true;
 	if (game.is_modern())
 	{
 		s.rules[MapKind.DIFFUSE.ordinal] = { BC1, true, true };
@@ -179,6 +184,30 @@ fn TextureSettings defaults_for(TexGame game)
 		s.rules[MapKind.OTHER_ALPHA.ordinal] = { BC3, true, true };
 	}
 	return s;
+}
+
+<*
+ The block-compressed formats the game reads as they are (CAO's format
+ whitelist): BC1 to BC3 everywhere, and BC4, BC5, BC7 in DirectX 11 games.
+ Uncompressed textures are not on it: they are compressed by their rule.
+*>
+fn bool game_reads(TexGame game, char dxgi)
+{
+	switch (base_format(dxgi))
+	{
+		case dds::DXGI_BC1_UNORM:
+		case dds::DXGI_BC2_UNORM:
+		case dds::DXGI_BC3_UNORM:
+			return true;
+		case dds::DXGI_BC4_UNORM:
+		case dds::DXGI_BC4_SNORM:
+		case dds::DXGI_BC5_UNORM:
+		case dds::DXGI_BC5_SNORM:
+		case dds::DXGI_BC7_UNORM:
+			return game.is_modern();
+		default:
+			return false;
+	}
 }
 
 fn bool is_any(String s, String[] list)

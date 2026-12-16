@@ -11,6 +11,8 @@
    retain_strings=1
    embed_names=0
    align_blocks=0
+   split_textures=1
+   auto_flags=1
    source=C:\Mods\MyMod
    output=C:\Mods\MyMod.bsa
    [files]
@@ -23,7 +25,9 @@
    textures\new
 
  A '+' file is included in the build, a '-' file is staged but excluded.
- File paths are relative to `source`, unless a file was added from
+ File paths are relative to `source`, written with the case the names have
+ on disk (the archive path is that in lower case; Linux minds the case of
+ file names), unless a file was added from
  elsewhere (dropped from the file manager): then its own location follows
  a '|' ("+textures\new.dds|D:\Work\new.dds").
  [tags] lists the textures tagged by hand: the TexTag key, a space, the path.
@@ -32,7 +36,7 @@
 *>
 module bam::core::project;
 import std::io, std::io::file, std::io::path, std::sort, std::collections::list, std::core::mem::allocators;
-import bam::formats, bam::textures;
+import bam::formats, bam::textures, bam::platform;
 
 excuse BAD_PROJECT;
 
@@ -45,13 +49,14 @@ struct StagedFile
 	bool included;
 	String origin;   // where the file is on disk when it is not source\path
 	TexTag tag;      // textures: what it is, set by hand (AUTO: from its name)
+	String disk;     // `path` under `source` with the case it has on disk, when that isn't all lower case
 }
 
 <* Where the bytes of a staged file are read from. *>
 fn String Project.location(&self, StagedFile* f, Allocator allocator)
 {
 	if (f.origin.len) return f.origin.copy(allocator);
-	return formats::path_join(allocator, self.source, f.path);
+	return formats::path_join(allocator, self.source, f.disk.len ? f.disk : f.path);
 }
 
 struct Project
@@ -74,7 +79,8 @@ fn void Project.init(&self)
 	self.files.init(mem);
 	self.folders.init(mem);
 	self.name = "Untitled";
-	self.options = { .target = SKYRIM_SE, .compress = true, .level = 6, .retain_strings = true };
+	// as Cathedral Assets Optimizer packs a mod (formats/split.c3): textures in their own archive
+	self.options = { .target = SKYRIM_SE, .compress = true, .level = 6, .retain_strings = true, .split_textures = true, .auto_flags = true };
 }
 
 fn void Project.free(&self)
@@ -91,6 +97,18 @@ fn void Project.reset(&self)
 }
 
 fn String Project.keep(&self, String s) => s.copy(&self.strings);
+
+<* `on_disk` (\ separated, kept) when it isn't just the archive path `rel`, else "". *>
+fn String Project.disk_name(&self, String rel, String on_disk)
+{
+	if (on_disk.len != rel.len) return self.keep(on_disk.treplace("/", "\\"));
+	foreach (i, c : on_disk)
+	{
+		if (c == rel[i] || (c == '/' && rel[i] == '\\')) continue;
+		return self.keep(on_disk.treplace("/", "\\"));
+	}
+	return "";
+}
 
 fn sz Project.included_count(&self)
 {
@@ -122,10 +140,11 @@ fn void? Project.stage_folder(&self, String folder)
 		foreach (p : entries)
 		{
 			String rel = formats::normalize_path(tmem, (String)p);
-			String full = formats::path_join(tmem, folder, rel);
-			bool wanted = !rel.ends_with(".bamproj") && !rel.ends_with(".bsa") && !rel.ends_with(".ba2");
-			if (self.options.target.is_texture()) wanted = wanted && rel.ends_with(".dds");
-			self.files.push({ self.keep(rel), file::get_size(full) ?? 0, wanted, "", AUTO });
+			String full = formats::path_join(tmem, folder, (String)p);
+			// plugins, archives, readmes, sources … stay loose (dimmed: Space packs one anyway)
+			bool wanted = formats::role_of(self.options.target, rel) != LEFT_OUT;
+			if (self.options.target.is_texture() && !self.options.split_textures) wanted = wanted && rel.ends_with(".dds");
+			self.files.push({ self.keep(rel), file::get_size(full) ?? 0, wanted, "", AUTO, self.disk_name(rel, (String)p) });
 		}
 	};
 	quicksort(self.files.array_view(), fn int(StagedFile a, StagedFile b) => compare(a.path, b.path));
@@ -173,8 +192,8 @@ fn sz? Project.add_paths(&self, String[] paths, String into)
 fn void Project.put(&self, String rel, String origin)
 {
 	String normalized = formats::normalize_path(tmem, rel);
-	bool wanted = !self.options.target.is_texture() || normalized.ends_with(".dds");
-	StagedFile f = { self.keep(normalized), file::get_size(origin) ?? 0, wanted, self.keep(origin), AUTO };
+	bool wanted = !self.options.target.is_texture() || self.options.split_textures || normalized.ends_with(".dds");
+	StagedFile f = { self.keep(normalized), file::get_size(origin) ?? 0, wanted, self.keep(origin), AUTO, "" };
 	foreach (&old : self.files)
 	{
 		if (old.path == f.path)
@@ -461,12 +480,15 @@ fn void? Project.save(&self, String file_path)
 		s.appendf("retain_strings=%d\n", self.options.retain_strings ? 1 : 0);
 		s.appendf("embed_names=%d\n", self.options.embed_names ? 1 : 0);
 		s.appendf("align_blocks=%d\n", self.options.align_blocks ? 1 : 0);
+		s.appendf("split_textures=%d\n", self.options.split_textures ? 1 : 0);
+		s.appendf("auto_flags=%d\n", self.options.auto_flags ? 1 : 0);
 		s.appendf("source=%s\n", self.source);
 		s.appendf("output=%s\n", self.output);
 		s.append("[files]\n");
 		foreach (&f : self.files)
 		{
-			s.appendf("%c%s", f.included ? '+' : '-', f.path);
+			// a file moved or renamed in the app is read from `origin`: its line holds the new archive path
+			s.appendf("%c%s", f.included ? '+' : '-', !f.origin.len && f.disk.len ? f.disk : f.path);
 			if (f.origin.len) s.appendf("|%s", f.origin);
 			s.append_char('\n');
 		}
@@ -494,10 +516,17 @@ fn void? Project.load(&self, String file_path)
 	char[] text = file::load(mem, file_path)!;
 	defer free(text);
 	self.reset();
+	// projects saved before 1.2.3 made one archive with the flags set by hand: they still do
+	self.options.split_textures = false;
+	self.options.auto_flags = false;
 	self.file_path = self.keep(file_path);
 	bool in_files = false;
 	bool in_tags = false;
 	bool in_folders = false;
+	// projects saved by 1.2.2 and older hold lower-case paths: on Linux, find the names as they are on disk
+	NocaseLookup lookup;
+	lookup.init();
+	defer lookup.free();
 	@pool()
 	{
 		foreach (raw : ((String)text).tsplit("\n"))
@@ -523,7 +552,7 @@ fn void? Project.load(&self, String file_path)
 				if (catch space) continue;
 				TexTag? tag = textures::tag_from_key(line[:space]);
 				if (catch tag) continue;
-				String rel = line[space + 1..];
+				String rel = formats::normalize_path(tmem, line[space + 1..]);
 				foreach (&f : self.files)
 				{
 					if (f.path != rel) continue;
@@ -543,8 +572,20 @@ fn void? Project.load(&self, String file_path)
 					origin = self.keep(rel[bar + 1..]);
 					rel = rel[:bar];
 				}
-				StagedFile f = { self.keep(rel), 0, line[0] == '+', origin, AUTO };
-				f.size = file::get_size(self.location(&f, tmem)) ?? 0;
+				String archived = formats::normalize_path(tmem, rel);
+				StagedFile f = { self.keep(archived), 0, line[0] == '+', origin, AUTO, self.disk_name(archived, rel) };
+				String at = self.location(&f, tmem);
+				$if platform::CASE_SENSITIVE_FILES:
+					if (!origin.len && !file::exists(at))
+					{
+						if (try found = lookup.find(tmem, self.source, rel))
+						{
+							f.disk = self.disk_name(archived, found);
+							at = self.location(&f, tmem);
+						}
+					}
+				$endif
+				f.size = file::get_size(at) ?? 0;
 				self.files.push(f);
 				continue;
 			}
@@ -561,6 +602,8 @@ fn void? Project.load(&self, String file_path)
 				case "retain_strings": self.options.retain_strings = value == "1";
 				case "embed_names": self.options.embed_names = value == "1";
 				case "align_blocks": self.options.align_blocks = value == "1";
+				case "split_textures": self.options.split_textures = value == "1";
+				case "auto_flags": self.options.auto_flags = value == "1";
 				case "source": self.source = self.keep(value);
 				case "output": self.output = self.keep(value);
 				case "version": break;

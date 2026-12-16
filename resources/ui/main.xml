@@ -72,10 +72,8 @@
 					</HBox>
 					<!-- Folders and files, like a file manager: Ctrl / Shift + click to select several.
                      Drag items out to Explorer to extract them; drop files from Explorer to add them. -->
-					<!-- the texture types of a project are pills painted over the tree (components.c3, paint_tags) -->
-					<Overlay Name="tree_box" Slot.Fill="1">
-						<TreeView Name="tree"/>
-					</Overlay>
+					<!-- the file list is drawn in code (file_list.c3): a file's name over its path, its texture type on the right -->
+					<Overlay Name="tree_box" Slot.Fill="1"/>
 					<Label Name="tree_hint" TextSize="12" Opacity="0.6">Ctrl / Shift + click selects several · drag out to Explorer to extract · drop files here to add them · right-click for more</Label>
 				</VBox>
 				<!-- Right: creation & build settings (scrolling), the selected file below them -->
@@ -99,9 +97,11 @@
 								<Item Text="Nine (Max)"/>
 							</ComboBox>
 							<Label Slot.Padding="0,6,0,0">Archive Options</Label>
+							<Checkbox Name="opt_auto_flags" Text="Choose Options From Contents" OnChanged="build.auto_flags" Tooltip="Sets Retain Strings and Embed File Names for each archive from what it holds, the way Cathedral Assets Optimizer does: Retain Strings when it has meshes, Embed File Names when it has textures (as Bethesda's own texture archives), and the archive keeps its sound file names when it has sounds. Turn off to choose them yourself. (.bsa only)"/>
 							<Checkbox Name="opt_retain" Text="Retain Strings" OnChanged="build.retain" Tooltip="Lets the game keep this archive's file names in memory. Bethesda's own archives have it on: leave it on unless you know you need it off. (.bsa only)"/>
 							<Checkbox Name="opt_embed" Text="Embed File Names" OnChanged="build.embed" Tooltip="Stores each file's full path next to its data. Some of Bethesda's archives use it; most mods leave it off. (.bsa for Fallout 3 and newer)"/>
 							<Checkbox Name="opt_align" Text="Align Blocks" OnChanged="build.align" Tooltip="Pads the files inside the archive to even 16-byte steps. Makes the archive a little bigger; leave it off unless a tool asks for it."/>
+							<Checkbox Name="opt_split" Text="Textures in Their Own Archive" OnChanged="build.split" Tooltip="Packs your mod the way Cathedral Assets Optimizer does: textures go in &quot;MyMod - Textures.bsa&quot; and everything else in &quot;MyMod.bsa&quot; (Fallout 4 and Starfield: &quot;MyMod - Main.ba2&quot; and &quot;MyMod - Textures.ba2&quot;), named after your plugin. Name the archive after your .esp, .esm or .esl so the game loads it. Turn off to put everything in one archive."/>
 							<Separator Slot.Padding="0,6"/>
 							<Label TextSize="12" Opacity="0.65">PROJECT</Label>
 							<TextInput Name="project_name" Placeholder="Untitled" Tooltip="Your project's name. It is also the suggested name of the saved project and of the archive you build."/>

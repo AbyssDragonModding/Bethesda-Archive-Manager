@@ -8,7 +8,7 @@
  part, each part matched without regard to case.
 *>
 module bam::platform;
-import std::io, std::io::file, std::io::path, std::os::env;
+import std::io, std::io::file, std::io::path, std::os::env, std::collections::map, std::core::mem::allocators;
 
 <* Whether this system's file systems tell "Data" from "data" (Linux). *>
 const bool CASE_SENSITIVE_FILES = !env::WIN32 && !env::DARWIN;
@@ -57,6 +57,89 @@ fn String? find_nocase_walk(Allocator allocator, String dir, String rel)
 		}
 		return cur.copy(allocator);
 	};
+}
+
+<*
+ find_nocase for many paths under one folder: each folder is listed once and
+ remembered, so a project of hundreds of thousands of files resolves quickly.
+*>
+struct NocaseLookup
+{
+	HashMap{String, String} names;   // "<dir>\x01<name>" (as on disk) and "<dir>\x00<name in lower case>" → the name on disk
+	HashMap{String, bool} listed;    // folders read so far
+	DynamicArenaAllocator arena;
+}
+
+fn void NocaseLookup.init(&self)
+{
+	self.names.init(mem);
+	self.listed.init(mem);
+	self.arena.init(mem, 64 * 1024);
+}
+
+fn void NocaseLookup.free(&self)
+{
+	self.names.free();
+	self.listed.free();
+	self.arena.free();
+}
+
+<*
+ `rel` (/ or \ separated) under `dir`, with the case it really has on disk,
+ relative to `dir` and \ separated; NOT_FOUND when it isn't there. A name
+ that is there as written wins over one that differs only in case.
+*>
+fn String? NocaseLookup.find(&self, Allocator allocator, String dir, String rel)
+{
+	@pool()
+	{
+		DString found;
+		found.tinit(rel.len + 1);
+		String cur = dir;
+		sz start = 0;
+		for (sz i = 0; i <= rel.len; i++)
+		{
+			if (i < rel.len && rel[i] != '/' && rel[i] != '\\') continue;
+			String part = rel[start:i - start];
+			start = i + 1;
+			if (!part.len || part == ".") continue;
+			self.list(cur);
+			String? name = self.names.get(string::tformat("%s\x01%s", cur, part));
+			if (catch name) name = self.names.get(string::tformat("%s\x00%s", cur, lower(tmem, part)));
+			if (catch name) return io::FILE_NOT_FOUND~;
+			if (found.len()) found.append_char('\\');
+			found.append(name);
+			cur = join_path(&self.arena, cur, name);
+		}
+		return found.str_view().copy(allocator);
+	};
+}
+
+fn void NocaseLookup.list(&self, String dir)
+{
+	if (self.listed.has_key(dir)) return;
+	self.listed.set(dir.copy(&self.arena), true);
+	@pool()
+	{
+		Path? where = path::tnew(dir);
+		if (catch where) return;
+		PathList? entries = path::ls(tmem, where);
+		if (catch entries) return;
+		foreach (p : entries)
+		{
+			String n = p.basename().copy(&self.arena);
+			self.names.set(string::format(&self.arena, "%s\x01%s", dir, n), n);
+			String folded = string::format(&self.arena, "%s\x00%s", dir, lower(tmem, n));
+			if (!self.names.has_key(folded)) self.names.set(folded, n);
+		}
+	};
+}
+
+fn String lower(Allocator allocator, String s) @private
+{
+	char[] out = alloc::alloc_array(allocator, char, s.len);
+	foreach (i, c : s) out[i] = c >= 'A' && c <= 'Z' ? c + 32 : c;
+	return (String)out;
 }
 
 <* The name (tmem) of the entry of `dir` that is `name` but for case. *>

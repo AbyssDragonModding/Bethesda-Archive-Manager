@@ -192,6 +192,21 @@ fn void saved_games_join_the_list() @test
 		assert(games[1].label() == "Skyrim SE (Steam)", "a long title is shortened when the store is added");
 	};
 
+	// a detected game whose exe is gone was uninstalled: its leftover Data folder is not listed
+	String leftover = test_dir("join/leftover/steamapps/common/Skyrim Special Edition");
+	defer free(leftover);
+	touch(leftover, "Data/ccbgssse001-fish.bsa");
+	String leftover_data = formats::path_join(mem, leftover, "Data");
+	defer free(leftover_data);
+	DetectedGame stale = detection::open_install(mem, SKYRIM_SE, leftover, STEAM)!!;
+	assert(!stale.installed());
+	stale.free();
+	SavedGame[2] again = { { SKYRIM_SE, STEAM, leftover_data }, { SKYRIM_SE, MANUAL, leftover_data } };
+	detection::open_saved_games(mem, &games, again[:1]);
+	assert(games.len() == 3, "a saved Steam game without its exe stays hidden");
+	detection::open_saved_games(mem, &games, again[1:1]);
+	assert(games.len() == 4 && games[3].store == MANUAL, "added by hand: listed, exe or not");
+
 	// a folder without archives is not a game
 	String empty = test_dir("join/empty");
 	defer free(empty);

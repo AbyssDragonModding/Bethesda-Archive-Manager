@@ -1,6 +1,6 @@
 // Raven for C3.
 //
-// Generated from the C headers by tools/bindgen/gen_c3.py (Raven 0.3.0): do not edit.
+// Generated from the C headers by tools/bindgen/gen_c3.py (Raven 0.3.1): do not edit.
 //
 // The C API with the names of C3: types and constsets in PascalCase without
 // the R (RWidgetType is WidgetType), their values without their common prefix
@@ -44,7 +44,7 @@ typedef Id = uint;
 
 const CInt VERSION_MAJOR = 0;
 const CInt VERSION_MINOR = 3;
-const CInt VERSION_PATCH = 0;
+const CInt VERSION_PATCH = 1;
 const ZString API_VERSION = "0.3";
 const CInt FALSE = 0;
 const CInt TRUE = 1;
@@ -275,6 +275,20 @@ constset WindowSystem : CInt
 	EMSCRIPTEN = 0x0095,
 	ANDROID = 0x0096,
 	UIKIT = 0x0097,
+}
+
+<*
+ Whether the state of a widget is remembered with the window it is in
+ (Rwidget_set_remember, Remember="..." in XML). See Rwindow_set_remember.
+*>
+constset Remember : CInt
+{
+	<* Named Splitters, TabViews, Switchers, Tables, TreeViews, Expanders and DockAreas are remembered; ScrollBoxes are not. *>
+	DEFAULT = 0x0D10,
+	<* Remembered when it has a name, a ScrollBox (its scroll offset) too. *>
+	ALWAYS = 0x0D11,
+	<* Neither the widget nor what it contains is remembered. *>
+	NEVER = 0x0D12,
 }
 
 <* What a text input holds: on mobile it picks the on-screen keyboard (letters, @, digits...). *>
@@ -937,10 +951,18 @@ constset WidgetType : CInt
 	MAP_VIEW = 0x0235,
 	<* Pages shown one at a time and swiped (a page view), with dots and arrows. *>
 	CAROUSEL = 0x0236,
-	<* A web page shown by the engine of the system (WKWebView) in a view kept over the widget. *>
+	<* A web page shown by the engine of the system (WKWebView, WebView2) in a view kept over the widget. *>
 	SYSTEM_WEB_VIEW = 0x0237,
 	<* The differences between two texts or a patch: unified or side by side, folded, virtualized (raven_tools.h). *>
 	DIFF_VIEW = 0x0238,
+	<* A diagram written in Mermaid: flowchart, sequence, state, pie (raven_tools.h). *>
+	MERMAID_VIEW = 0x0239,
+	<* A Table whose rows nest (files and folders): a hierarchy with columns, stored or virtual (raven_controls.h). *>
+	TREE_TABLE = 0x023A,
+	<* Styled text edited: paragraphs, titles, lists, quotes, code; bold, italic, links; Markdown and HTML (raven_text_editor.h). *>
+	RICH_TEXT_EDITOR = 0x023B,
+	<* The picture of a media player, with controls (raven_controls.h, VIDEO AND SOUND). *>
+	VIDEO_VIEW = 0x023C,
 }
 
 constset HAlign : CInt
@@ -1274,6 +1296,37 @@ constset SystemWebViewEvent : CInt
 	FAILED = 0x0B94,
 }
 
+<* Where a media player is (Rmedia_player_get_state). *>
+constset MediaState : CInt
+{
+	<* Nothing is loaded. *>
+	EMPTY = 0x0CD0,
+	<* A file or an address is being opened: its duration and its size are not known yet. *>
+	LOADING = 0x0CD1,
+	<* Loaded and still: paused, stopped, or loaded without being played. *>
+	PAUSED = 0x0CD2,
+	PLAYING = 0x0CD3,
+	<* It played to its end (without Loop); Rmedia_player_play starts it again. *>
+	ENDED = 0x0CD4,
+	<* It cannot be played (Rmedia_player_get_error). *>
+	ERROR = 0x0CD5,
+}
+
+<* What a media player tells (Rmedia_player_set_event_callback). *>
+constset MediaEvent : CInt
+{
+	<* The state changed (Rmedia_player_get_state). *>
+	STATE = 0x0CD8,
+	<* It is opened: its duration, the size of its picture and its tracks are known. *>
+	LOADED = 0x0CD9,
+	<* The position moved: about four times a second while it plays, and after a seek. *>
+	TIME = 0x0CDA,
+	<* It played to its end. With Loop it starts again instead, and this is not sent. *>
+	ENDED = 0x0CDB,
+	<* It cannot be played: a missing file, a format the system does not read... (Rmedia_player_get_error). *>
+	ERROR = 0x0CDC,
+}
+
 <* How the rows of a Table are selected (Rtable_set_selection_mode). *>
 constset TableSelectionMode : CInt
 {
@@ -1298,6 +1351,15 @@ constset TableColumnKind : CInt
 	CHECK = 0x0BD1,
 	<* A progress bar, from a number 0..1 or a percentage ("45%"); an empty cell shows nothing. *>
 	PROGRESS = 0x0BD2,
+}
+
+<* What a DatePicker chooses (SelectionMode="Single|Range" in XML). *>
+constset DateSelectionMode : CInt
+{
+	<* One date (the default): Rdate_picker_get_date. *>
+	SINGLE = 0x0D00,
+	<* A first and a last day: Rdate_picker_get_selection. *>
+	RANGE = 0x0D01,
 }
 
 <* Shorthands of Rtext_editor_set_language for two languages. *>
@@ -1384,6 +1446,38 @@ constset MarkerKind : CInt
 	ERROR = 0x0350,
 	WARNING = 0x0351,
 	INFO = 0x0352,
+}
+
+<* Looks of text: a bitmask. *>
+constset RichTextStyle : CInt
+{
+	BOLD = 1,
+	ITALIC = 2,
+	UNDERLINE = 4,
+	STRIKETHROUGH = 8,
+	<* Inline code: a monospace font on a tile. *>
+	CODE = 0x0010,
+	<* Only in what Rrich_text_editor_get_style returns: the text is a link (Rrich_text_editor_set_link sets it). *>
+	LINK = 0x0020,
+}
+
+<* Whether every flag of `flags` is set. *>
+fn bool RichTextStyle.has(self, RichTextStyle flags) @inline => (self & flags) == flags;
+
+<* Kinds of paragraphs. *>
+constset RichTextBlock : CInt
+{
+	PARAGRAPH = 0x0CC0,
+	HEADING_1 = 0x0CC1,
+	HEADING_2 = 0x0CC2,
+	HEADING_3 = 0x0CC3,
+	<* An item of a bulleted list. *>
+	BULLET_LIST = 0x0CC4,
+	<* An item of a numbered list: numbered 1, 2, 3... in its list and its level. *>
+	NUMBERED_LIST = 0x0CC5,
+	QUOTE = 0x0CC6,
+	<* A line of a block of code: monospace, kept as typed, no looks. *>
+	CODE_BLOCK = 0x0CC7,
 }
 
 <* Buttons of a header bar. *>
@@ -1524,6 +1618,26 @@ constset DiffFlags : CInt
 
 <* Whether every flag of `flags` is set. *>
 fn bool DiffFlags.has(self, DiffFlags flags) @inline => (self & flags) == flags;
+
+constset MermaidKind : CInt
+{
+	<* No diagram: the text is empty, or could not be read (Rmermaid_view_get_error). *>
+	NONE = 0x0CF0,
+	FLOWCHART = 0x0CF1,
+	SEQUENCE = 0x0CF2,
+	STATE = 0x0CF3,
+	PIE = 0x0CF4,
+}
+
+constset MermaidFit : CInt
+{
+	<* Scaled down to the width of the widget, never up (the default). *>
+	WIDTH = 0x0CF8,
+	<* Its own size (times the zoom); put it in a ScrollBox to scroll. *>
+	NONE = 0x0CF9,
+	<* Scaled up or down to fill the widget, its proportions kept. *>
+	CONTAIN = 0x0CFA,
+}
 
 <* How much a notification of the system asks for attention (Rnotification_show). *>
 constset NotificationUrgency : CInt
@@ -2104,8 +2218,26 @@ alias TableSortCallback = fn void(Id table, CInt column, CInt descending, void* 
  Without a callback, a stored table keeps every text.
 *>
 alias TableCellEditedCallback = fn CInt(Id table, CInt row, CInt column, ZString text, void* user_data);
+<* Called when a node opens (before its children are asked: they can be added or loaded then) or closes. *>
+alias TreeTableExpandCallback = fn void(Id tree_table, CInt node, CInt expanded, void* user_data);
+<* Virtual tree: how many children `node` has (0: the top-level nodes). *>
+alias TreeTableChildCountCallback = fn CInt(Id tree_table, CInt node, void* user_data);
+<* Virtual tree: the child of `parent` at `index` (0 .. count - 1), a positive number naming it. *>
+alias TreeTableChildCallback = fn CInt(Id tree_table, CInt parent, CInt index, void* user_data);
+<* Virtual tree: whether `node` has children (or may have: a folder not read yet), to draw its chevron. *>
+alias TreeTableHasChildrenCallback = fn CInt(Id tree_table, CInt node, void* user_data);
+<* Virtual tree: the text of a cell of `node`. NULL is "". *>
+alias TreeTableNodeTextCallback = fn ZString(Id tree_table, CInt node, CInt column, void* user_data);
+<* Virtual tree: the icon of `node` (a texture, Ricon_get("folder")), or R_INVALID_ID. *>
+alias TreeTableNodeIconCallback = fn Id(Id tree_table, CInt node, void* user_data);
 <* Called when the user chooses a date. This also fires the action of the widget. *>
 alias DateChangedCallback = fn void(Id date_picker, CInt year, CInt month, CInt day, void* user_data);
+<*
+ Called once per range the user chooses (in the calendar or with a
+ preset), not on the first click. The changed callback is called then too,
+ with the first day, and the action of the widget is fired.
+*>
+alias DateSelectionCallback = fn void(Id date_picker, CInt start_year, CInt start_month, CInt start_day, CInt end_year, CInt end_month, CInt end_day, void* user_data);
 <* Called when the user changes the time. This also fires the action of the widget. *>
 alias TimeChangedCallback = fn void(Id time_picker, CInt hour, CInt minute, CInt second, void* user_data);
 <* Called by the button of a message, which then hides. This also fires the action of the widget. *>
@@ -2153,6 +2285,8 @@ alias SystemWebViewResultCallback = fn void(Id view, ZString result, ZString err
 <* Receives what the page sends with `window.raven.postMessage(value)`. *>
 alias SystemWebViewMessageCallback = fn void(Id view, ZString message, void* user_data);
 alias SystemWebViewEventCallback = fn void(Id view, SystemWebViewEvent event, void* user_data);
+alias MediaEventCallback = fn void(Id player, MediaEvent event, void* user_data);
+alias VideoViewFullscreenCallback = fn void(Id view, CInt fullscreen, void* user_data);
 <* Called when the user zoomed (to zoom other editors the same, or to keep it for the next time). *>
 alias TextEditorZoomCallback = fn void(Id editor, float zoom, void* user_data);
 <*
@@ -2176,6 +2310,15 @@ alias TextEditorHoverCallback = fn ZString(Id editor, CInt line, CInt column, vo
  (OnChanged in XML) fires at the same time.
 *>
 alias TextEditorChangedCallback = fn void(Id editor, void* user_data);
+<* Called after each change of the document (typing, pasting, undoing, formatting, the set functions). The action of the widget (OnChanged) fires too. *>
+alias RichTextChangedCallback = fn void(Id editor, void* user_data);
+<*
+ Called when a link is followed: Ctrl+click (Cmd+click), or a
+ click when the editor is read-only. Without a callback, a link
+ written action:name fires the action "name" and http, https and mailto
+ links open in the browser (Ropen_url).
+*>
+alias RichTextLinkCallback = fn void(Id editor, ZString url, void* user_data);
 <* Called when the tray icon is clicked (Rtray_set_clicked_callback). *>
 alias TrayClickedCallback = fn void(Id tray, MouseButton button, void* user_data);
 <*
@@ -3316,6 +3459,11 @@ struct BackendVTable
 
 typedef Widget = inline Id;
 
+<* Whether a widget, and what it contains, is remembered with its window. Default: R_REMEMBER_DEFAULT. *>
+fn void Widget.set_remember(self, Remember mode) @inline => c::r_widget_set_remember((c::Rid)self, (c::RRemember)mode);
+
+fn Remember Widget.get_remember(self) @inline => (Remember)c::r_widget_get_remember((c::Rid)self);
+
 <* What a finger does on the widget and what it contains (default R_TOUCH_MODE_AUTO: as its parent says). *>
 fn void Widget.set_touch_mode(self, TouchMode mode) @inline => c::r_widget_set_touch_mode((c::Rid)self, (c::RTouchMode)mode);
 
@@ -3766,6 +3914,15 @@ fn void Label.set_color(self, float r, float g, float b, float a) @inline => c::
 fn void Label.set_markdown(self, bool enabled) @inline => c::r_label_set_markdown((c::Rid)self, (CInt)enabled);
 
 fn CInt Label.get_markdown(self) @inline => c::r_label_get_markdown((c::Rid)self);
+
+<*
+ Markdown: draws the blocks of code whose language is "mermaid"
+ as diagrams (on by default; see MERMAID VIEW in raven_tools.h). Off,
+ they are shown as code. A diagram wider than the label is scaled down.
+*>
+fn void Label.set_mermaid(self, bool enabled) @inline => c::r_label_set_mermaid((c::Rid)self, (CInt)enabled);
+
+fn CInt Label.get_mermaid(self) @inline => c::r_label_get_mermaid((c::Rid)self);
 
 fn void Label.set_link_callback(self, LabelLinkCallback callback, void* user_data) @inline => c::r_label_set_link_callback((c::Rid)self, (c::RLabelLinkCallback)callback, user_data);
 
@@ -6197,6 +6354,66 @@ fn void DatePicker.set_instant(self, double utc) @inline => c::r_date_picker_set
 <* The first instant of the date in the zone: its midnight (or, where the clocks skip midnight, the time they go to). *>
 fn double DatePicker.get_instant(self) @inline => c::r_date_picker_get_instant((c::Rid)self);
 
+<*
+ One date (default) or a range of two. In the range mode the field
+ shows "first – last" in the Format of the picker (the placeholder while
+ there is no range) and the calendar shows two months unless
+ Rdate_picker_set_month_count says another number.
+*>
+fn void DatePicker.set_selection_mode(self, DateSelectionMode mode) @inline => c::r_date_picker_set_selection_mode((c::Rid)self, (c::RDateSelectionMode)mode);
+
+fn DateSelectionMode DatePicker.get_selection_mode(self) @inline => (DateSelectionMode)c::r_date_picker_get_selection_mode((c::Rid)self);
+
+<*
+ Sets the range (no callback is called): the ends are swapped if the
+ first is the later, and kept inside the bounds of Rdate_picker_set_range.
+ The date (Rdate_picker_get_date) becomes the first day. Selection="YYYY-MM-DD/YYYY-MM-DD" in XML.
+*>
+fn void DatePicker.set_selection(self, CInt start_year, CInt start_month, CInt start_day, CInt end_year, CInt end_month, CInt end_day) @inline => c::r_date_picker_set_selection((c::Rid)self, start_year, start_month, start_day, end_year, end_month, end_day);
+
+<* The range, first and last day included; R_FALSE (and zeros) when there is none. Any pointer may be NULL. *>
+fn CInt DatePicker.get_selection(self, CInt* start_year, CInt* start_month, CInt* start_day, CInt* end_year, CInt* end_month, CInt* end_day) @inline => c::r_date_picker_get_selection((c::Rid)self, start_year, start_month, start_day, end_year, end_month, end_day);
+
+<* No range any more: the field shows its placeholder. *>
+fn void DatePicker.clear_selection(self) @inline => c::r_date_picker_clear_selection((c::Rid)self);
+
+<*
+ The range as instants of the time zone of the picker: the first
+ instant of the first day, and the first instant of the day after the
+ last one (an end excluded, so that the range holds its last day whole).
+ R_FALSE (and zeros) when there is no range.
+*>
+fn CInt DatePicker.get_selection_instants(self, double* start_utc, double* end_utc) @inline => c::r_date_picker_get_selection_instants((c::Rid)self, start_utc, end_utc);
+
+fn void DatePicker.set_selection_callback(self, DateSelectionCallback callback, void* user_data) @inline => c::r_date_picker_set_selection_callback((c::Rid)self, (c::RDateSelectionCallback)callback, user_data);
+
+<* The months the calendar shows side by side, 1 to 3; 0 (default): 2 for a range, 1 for a date. Months="2" in XML. *>
+fn void DatePicker.set_month_count(self, CInt months) @inline => c::r_date_picker_set_month_count((c::Rid)self, months);
+
+<* The months the calendar shows (the default resolved). *>
+fn CInt DatePicker.get_month_count(self) @inline => c::r_date_picker_get_month_count((c::Rid)self);
+
+<*
+ The fewest and the most days a range chosen by the user can have,
+ both ends counted (2 days = 1 night); 0: no limit. The days that would
+ break them cannot be clicked as the second end. MinDays, MaxDays in XML.
+*>
+fn void DatePicker.set_selection_limits(self, CInt min_days, CInt max_days) @inline => c::r_date_picker_set_selection_limits((c::Rid)self, min_days, max_days);
+
+<* Shown, dimmed, while a range picker has no range; NULL: "Start date – End date" (Raven.DateRangePlaceholder). *>
+fn void DatePicker.set_placeholder(self, ZString text) @inline => c::r_date_picker_set_placeholder((c::Rid)self, (char*)text);
+
+<*
+ Adds a preset to the column at the left of the calendar: a click
+ chooses its range at once. Presets="Today|Yesterday|Last7Days|Last30Days|ThisMonth|LastMonth"
+ in XML adds those computed from the day they are used (their names: Raven.DatePresetToday...).
+*>
+fn void DatePicker.add_preset(self, ZString label, CInt start_year, CInt start_month, CInt start_day, CInt end_year, CInt end_month, CInt end_day) @inline => c::r_date_picker_add_preset((c::Rid)self, (char*)label, start_year, start_month, start_day, end_year, end_month, end_day);
+
+fn void DatePicker.clear_presets(self) @inline => c::r_date_picker_clear_presets((c::Rid)self);
+
+fn CInt DatePicker.get_preset_count(self) @inline => c::r_date_picker_get_preset_count((c::Rid)self);
+
 // ---- TimePicker
 
 typedef TimePicker = inline Widget;
@@ -6949,7 +7166,9 @@ fn void SystemWebView.set_event_callback(self, SystemWebViewEventCallback callba
 
 <*
  The view of the system, to go further than these functions:
- a WKWebView* on macOS and iOS. NULL where unsupported.
+ a WKWebView* on macOS and iOS, an ICoreWebView2* on Windows (NULL
+ until WebView2 has made the view, a moment after it is created). NULL
+ where unsupported.
 *>
 fn void* SystemWebView.get_native_handle(self) @inline => c::r_system_web_view_get_native_handle((c::Rid)self);
 
@@ -7070,6 +7289,402 @@ fn ZString DiffView.get_selected_text(self) @inline => (ZString)c::r_diff_view_g
 <* Called when a line or its number is clicked (the action of the widget is fired too). *>
 fn void DiffView.set_line_clicked_callback(self, DiffViewLineCallback callback, void* user_data) @inline => c::r_diff_view_set_line_clicked_callback((c::Rid)self, (c::RDiffViewLineCallback)callback, user_data);
 
+// ---- MermaidView
+
+typedef MermaidView = inline Widget;
+
+fn MermaidView mermaid_view_create(ZString source) @inline => (MermaidView)c::r_mermaid_view_create((char*)source);
+
+<* The text of the diagram (NULL: none). It is read and laid out again. *>
+fn void MermaidView.set_source(self, ZString source) @inline => c::r_mermaid_view_set_source((c::Rid)self, (char*)source);
+
+fn ZString MermaidView.get_source(self) @inline => (ZString)c::r_mermaid_view_get_source((c::Rid)self);
+
+<* Reads the text of a file (a .mmd) as the diagram. @return R_FALSE when it cannot be read. *>
+fn bool MermaidView.load_file(self, ZString path) @inline => c::r_mermaid_view_load_file((c::Rid)self, (char*)path) != 0;
+
+<* The kind of diagram read; R_MERMAID_NONE for an empty text or an error. *>
+fn MermaidKind MermaidView.get_kind(self) @inline => (MermaidKind)c::r_mermaid_view_get_kind((c::Rid)self);
+
+<* The line (from 1) of the first error of the text; 0 when it was read. *>
+fn CInt MermaidView.get_error_line(self) @inline => c::r_mermaid_view_get_error_line((c::Rid)self);
+
+<* What the error is ("unknown statement \"foo\""); "" when none. *>
+fn ZString MermaidView.get_error(self) @inline => (ZString)c::r_mermaid_view_get_error((c::Rid)self);
+
+<* "flowchart with 12 nodes and 11 links": the accessible name of the view. *>
+fn ZString MermaidView.get_summary(self) @inline => (ZString)c::r_mermaid_view_get_summary((c::Rid)self);
+
+<*
+ The nodes of a flowchart or a state diagram (states, the start
+ and end points), the participants of a sequence diagram, the slices of
+ a pie.
+*>
+fn CInt MermaidView.get_node_count(self) @inline => c::r_mermaid_view_get_node_count((c::Rid)self);
+
+<*
+ A node: its name in the text, its label, and its rectangle in the
+ units of the diagram (Rmermaid_view_get_scale gives the size on screen).
+ Any pointer may be NULL. The texts are valid until the source changes.
+ Returns R_FALSE when `index` is out of range.
+*>
+fn bool MermaidView.get_node(self, CInt index, ZString* id, ZString* label, float* x, float* y, float* width, float* height) @inline => c::r_mermaid_view_get_node((c::Rid)self, index, (char**)id, (char**)label, x, y, width, height) != 0;
+
+<* Links of a graph, transitions of a state diagram, messages of a sequence diagram. *>
+fn CInt MermaidView.get_edge_count(self) @inline => c::r_mermaid_view_get_edge_count((c::Rid)self);
+
+<* The nodes a link goes from and to (indices of Rmermaid_view_get_node), and its label. *>
+fn CInt MermaidView.get_edge(self, CInt index, CInt* from, CInt* to, ZString* label) @inline => c::r_mermaid_view_get_edge((c::Rid)self, index, from, to, (char**)label);
+
+<* The size of the diagram in its own units (at the font size of the widget). *>
+fn void MermaidView.get_diagram_size(self, float* width, float* height) @inline => c::r_mermaid_view_get_diagram_size((c::Rid)self, width, height);
+
+fn void MermaidView.set_fit(self, MermaidFit fit) @inline => c::r_mermaid_view_set_fit((c::Rid)self, (c::RMermaidFit)fit);
+
+fn MermaidFit MermaidView.get_fit(self) @inline => (MermaidFit)c::r_mermaid_view_get_fit((c::Rid)self);
+
+<* A factor applied to the size of the diagram (1 by default; 0.25 to 8). *>
+fn void MermaidView.set_zoom(self, float zoom) @inline => c::r_mermaid_view_set_zoom((c::Rid)self, zoom);
+
+fn float MermaidView.get_zoom(self) @inline => c::r_mermaid_view_get_zoom((c::Rid)self);
+
+<* The scale the diagram is drawn at: the zoom, and what the fit made of it. *>
+fn float MermaidView.get_scale(self) @inline => c::r_mermaid_view_get_scale((c::Rid)self);
+
+<*
+ Writes the view as shown as a PNG file (the window is captured,
+ Rwindow_capture). @return R_FALSE when the view is not in a shown
+ window, the backend cannot capture, or the file cannot be written.
+*>
+fn bool MermaidView.save_png(self, ZString path) @inline => c::r_mermaid_view_save_png((c::Rid)self, (char*)path) != 0;
+
+<* Writes the diagram as an SVG file, in the colors of the theme. *>
+fn CInt MermaidView.save_svg(self, ZString path) @inline => c::r_mermaid_view_save_svg((c::Rid)self, (char*)path);
+
+<*
+ The diagram as an SVG document, to release with Rmemory_free.
+ `size` receives its length in bytes, and may be NULL.
+*>
+fn ZString MermaidView.to_svg(self, usz* size) @inline => (ZString)c::r_mermaid_view_to_svg((c::Rid)self, size);
+
+// ---- TreeTable
+
+typedef TreeTable = inline Widget;
+
+<* A new TreeTable (widget_create(WidgetType.TREE_TABLE)). *>
+fn TreeTable tree_table_create() @inline => (TreeTable)c::r_widget_create(c::R_WIDGET_TREE_TABLE);
+
+<*
+ Adds a node at the end of the children of `parent` (0: the top
+ level), with its cells separated by '|' as in Rtable_add_row (NULL:
+ empty). @return The number naming the node (> 0), or 0 on error.
+*>
+fn CInt TreeTable.add_node(self, CInt parent, ZString cells) @inline => c::r_tree_table_add_node((c::Rid)self, parent, (char*)cells);
+
+<* Adds a node among the children of `parent` at `index` (from 0; -1 or past the end: last). *>
+fn CInt TreeTable.insert_node(self, CInt parent, CInt index, ZString cells) @inline => c::r_tree_table_insert_node((c::Rid)self, parent, index, (char*)cells);
+
+<* Removes a node and every node under it. *>
+fn void TreeTable.remove_node(self, CInt node) @inline => c::r_tree_table_remove_node((c::Rid)self, node);
+
+<*
+ Moves a node, with its subtree, among the children of `parent` at
+ `index` (-1: last). A node cannot go under itself. @return R_TRUE when moved.
+*>
+fn bool TreeTable.move_node(self, CInt node, CInt parent, CInt index) @inline => c::r_tree_table_move_node((c::Rid)self, node, parent, index) != 0;
+
+<* R_TRUE for a node of the tree table (0, the root, included). Virtual: a node expanded or shown. *>
+fn bool TreeTable.is_node_valid(self, CInt node) @inline => c::r_tree_table_is_node_valid((c::Rid)self, node) != 0;
+
+<* Stored nodes, shown or not (the root not counted). *>
+fn CInt TreeTable.get_node_count(self) @inline => c::r_tree_table_get_node_count((c::Rid)self);
+
+<* The parent of a node (0 at the top level), -1 for none. Virtual: of a node expanded or shown. *>
+fn CInt TreeTable.get_parent(self, CInt node) @inline => c::r_tree_table_get_parent((c::Rid)self, node);
+
+<* Children of a node (0: the top-level nodes). Virtual: asks the application. *>
+fn CInt TreeTable.get_child_count(self, CInt node) @inline => c::r_tree_table_get_child_count((c::Rid)self, node);
+
+<* The child of a node at `index`, or 0. Virtual: asks the application. *>
+fn CInt TreeTable.get_child(self, CInt node, CInt index) @inline => c::r_tree_table_get_child((c::Rid)self, node, index);
+
+<* Level of a node: 0 at the top, -1 for none. Virtual: of a node expanded or shown. *>
+fn CInt TreeTable.get_depth(self, CInt node) @inline => c::r_tree_table_get_depth((c::Rid)self, node);
+
+<* The text of a cell of a stored node, shown or not. *>
+fn void TreeTable.set_node_cell(self, CInt node, CInt column, ZString text) @inline => c::r_tree_table_set_node_cell((c::Rid)self, node, column, (char*)text);
+
+<* The text of a cell of a node (virtual: asks the application). "" for none. *>
+fn ZString TreeTable.get_node_cell(self, CInt node, CInt column) @inline => (ZString)c::r_tree_table_get_node_cell((c::Rid)self, node, column);
+
+<* An icon before the text of the first column (Ricon_get("folder"), any texture), R_INVALID_ID for none. *>
+fn void TreeTable.set_node_icon(self, CInt node, Id texture) @inline => c::r_tree_table_set_node_icon((c::Rid)self, node, (c::Rid)texture);
+
+fn Id TreeTable.get_node_icon(self, CInt node) @inline => (Id)c::r_tree_table_get_node_icon((c::Rid)self, node);
+
+<*
+ A stored node shows a chevron before it has children
+ (HasChildren="true"): opening it calls the expanded callback, where the
+ application adds them (now, or later when they are loaded).
+*>
+fn void TreeTable.set_node_has_children(self, CInt node, CInt has_children) @inline => c::r_tree_table_set_node_has_children((c::Rid)self, node, has_children);
+
+<* Opens or closes a node (a node inside a closed one keeps the state it is given). *>
+fn void TreeTable.set_expanded(self, CInt node, bool expanded) @inline => c::r_tree_table_set_expanded((c::Rid)self, node, (CInt)expanded);
+
+fn bool TreeTable.is_expanded(self, CInt node) @inline => c::r_tree_table_is_expanded((c::Rid)self, node) != 0;
+
+<* Opens a node and every node under it (0: the whole tree). Virtual: asks for every node under it. *>
+fn void TreeTable.expand_all(self, CInt node) @inline => c::r_tree_table_expand_all((c::Rid)self, node);
+
+<* Closes a node and every node under it (0: the whole tree). *>
+fn void TreeTable.collapse_all(self, CInt node) @inline => c::r_tree_table_collapse_all((c::Rid)self, node);
+
+<* The node shown at a row, 0 for none. *>
+fn CInt TreeTable.get_row_node(self, CInt row) @inline => c::r_tree_table_get_row_node((c::Rid)self, row);
+
+<* The row a node is shown at, -1 when it is inside a closed node (or does not exist). *>
+fn CInt TreeTable.get_node_row(self, CInt node) @inline => c::r_tree_table_get_node_row((c::Rid)self, node);
+
+<* Opens the parents of a stored node and scrolls to it. *>
+fn void TreeTable.reveal_node(self, CInt node) @inline => c::r_tree_table_reveal_node((c::Rid)self, node);
+
+<* Reveals a node and makes it the selection (0: none); the selection callback is not called. *>
+fn void TreeTable.select_node(self, CInt node) @inline => c::r_tree_table_select_node((c::Rid)self, node);
+
+<* The node of the selected row (the last one clicked in multiple selection), 0 for none. *>
+fn CInt TreeTable.get_selected_node(self) @inline => c::r_tree_table_get_selected_node((c::Rid)self);
+
+<* Called when the user or the application opens or closes a node (lazy loading). *>
+fn void TreeTable.set_expanded_callback(self, TreeTableExpandCallback callback, void* user_data) @inline => c::r_tree_table_set_expanded_callback((c::Rid)self, (c::RTreeTableExpandCallback)callback, user_data);
+
+<*
+ Makes the tree virtual: the stored nodes are removed and the
+ application gives the tree with the callbacks, asked for the rows
+ drawn only. `has_children` may be NULL (the count is asked then).
+ `child_count` NULL makes the tree stored again, empty.
+*>
+fn void TreeTable.set_virtual(self, TreeTableChildCountCallback child_count, TreeTableChildCallback child, TreeTableHasChildrenCallback has_children, TreeTableNodeTextCallback cell_text, void* user_data) @inline => c::r_tree_table_set_virtual((c::Rid)self, (c::RTreeTableChildCountCallback)child_count, (c::RTreeTableChildCallback)child, (c::RTreeTableHasChildrenCallback)has_children, (c::RTreeTableNodeTextCallback)cell_text, user_data);
+
+<* Virtual tree: the icons of the nodes. *>
+fn void TreeTable.set_icon_callback(self, TreeTableNodeIconCallback callback, void* user_data) @inline => c::r_tree_table_set_icon_callback((c::Rid)self, (c::RTreeTableNodeIconCallback)callback, user_data);
+
+<*
+ Virtual tree: the children of `node` changed (0: anything, after a
+ sort for instance). Their counts are asked again; the nodes that were
+ open stay open, found again by their numbers.
+*>
+fn void TreeTable.refresh(self, CInt node) @inline => c::r_tree_table_refresh((c::Rid)self, node);
+
+<* Vertical lines that join the children of a node (GuideLines="true"). *>
+fn void TreeTable.set_guide_lines(self, bool visible) @inline => c::r_tree_table_set_guide_lines((c::Rid)self, (CInt)visible);
+
+fn CInt TreeTable.get_guide_lines(self) @inline => c::r_tree_table_get_guide_lines((c::Rid)self);
+
+<* Typing the first letters of a name goes to it (TypeSearch, on by default). *>
+fn void TreeTable.set_type_search(self, bool enabled) @inline => c::r_tree_table_set_type_search((c::Rid)self, (CInt)enabled);
+
+// ---- RichTextEditor
+
+typedef RichTextEditor = inline Widget;
+
+fn RichTextEditor rich_text_editor_create() @inline => (RichTextEditor)c::r_rich_text_editor_create();
+
+<* Replaces the document with Markdown (CommonMark: titles, lists, quotes, code, emphasis, links; <u> for underlined). Clears the history. XML: the text inside the element, or Markdown. *>
+fn void RichTextEditor.set_markdown(self, ZString markdown) @inline => c::r_rich_text_editor_set_markdown((c::Rid)self, (char*)markdown);
+
+<* The document as Markdown; set_markdown gives the same document back. Valid until the next call. *>
+fn ZString RichTextEditor.get_markdown(self) @inline => (ZString)c::r_rich_text_editor_get_markdown((c::Rid)self);
+
+<* Replaces the document with HTML, keeping what it can hold. Clears the history. XML: Html. *>
+fn void RichTextEditor.set_html(self, ZString html) @inline => c::r_rich_text_editor_set_html((c::Rid)self, (char*)html);
+
+<* The document as HTML (a fragment: h1-h3, p, ul / ol / li, blockquote, pre, strong, em, u, s, code, a). Valid until the next call. *>
+fn ZString RichTextEditor.get_html(self) @inline => (ZString)c::r_rich_text_editor_get_html((c::Rid)self);
+
+<* Replaces the document with plain text: a paragraph per line. Clears the history. *>
+fn void RichTextEditor.set_text(self, ZString text) @inline => c::r_rich_text_editor_set_text((c::Rid)self, (char*)text);
+
+<* The text without its looks, a line per paragraph. Valid until the next call. *>
+fn ZString RichTextEditor.get_text(self) @inline => (ZString)c::r_rich_text_editor_get_text((c::Rid)self);
+
+<* Types plain text in place of the selection, as one step of the history (the changed callback is called). *>
+fn void RichTextEditor.insert_text(self, ZString text) @inline => c::r_rich_text_editor_insert_text((c::Rid)self, (char*)text);
+
+<* Puts HTML in place of the selection, as pasting it would (one step of the history). *>
+fn void RichTextEditor.insert_html(self, ZString html) @inline => c::r_rich_text_editor_insert_html((c::Rid)self, (char*)html);
+
+<* Puts Markdown in place of the selection (one step of the history). *>
+fn void RichTextEditor.insert_markdown(self, ZString markdown) @inline => c::r_rich_text_editor_insert_markdown((c::Rid)self, (char*)markdown);
+
+fn CInt RichTextEditor.get_paragraph_count(self) @inline => c::r_rich_text_editor_get_paragraph_count((c::Rid)self);
+
+<* The text of a paragraph, without its looks. Valid until the next call. *>
+fn ZString RichTextEditor.get_paragraph_text(self, CInt paragraph) @inline => (ZString)c::r_rich_text_editor_get_paragraph_text((c::Rid)self, paragraph);
+
+fn RichTextBlock RichTextEditor.get_paragraph_block(self, CInt paragraph) @inline => (RichTextBlock)c::r_rich_text_editor_get_paragraph_block((c::Rid)self, paragraph);
+
+<* How deep an item of a list is (0: not in another list). *>
+fn CInt RichTextEditor.get_paragraph_indent(self, CInt paragraph) @inline => c::r_rich_text_editor_get_paragraph_indent((c::Rid)self, paragraph);
+
+<* The looks (RRichTextStyle) of the character at `offset` of a paragraph. *>
+fn uint RichTextEditor.get_style_at(self, CInt paragraph, CInt offset) @inline => c::r_rich_text_editor_get_style_at((c::Rid)self, paragraph, offset);
+
+<* Selects from the anchor to the caret (equal: no selection, the caret there). *>
+fn void RichTextEditor.set_selection(self, CInt anchor_paragraph, CInt anchor_offset, CInt caret_paragraph, CInt caret_offset) @inline => c::r_rich_text_editor_set_selection((c::Rid)self, anchor_paragraph, anchor_offset, caret_paragraph, caret_offset);
+
+fn void RichTextEditor.get_selection(self, CInt* anchor_paragraph, CInt* anchor_offset, CInt* caret_paragraph, CInt* caret_offset) @inline => c::r_rich_text_editor_get_selection((c::Rid)self, anchor_paragraph, anchor_offset, caret_paragraph, caret_offset);
+
+fn void RichTextEditor.select_all(self) @inline => c::r_rich_text_editor_select_all((c::Rid)self);
+
+<* The selected text, without its looks. Valid until the next call. *>
+fn ZString RichTextEditor.get_selected_text(self) @inline => (ZString)c::r_rich_text_editor_get_selected_text((c::Rid)self);
+
+<*
+ Turns looks (RRichTextStyle, R_RICH_TEXT_LINK aside) on or off
+ over the selection; with no selection, for what is typed next at the
+ caret.
+*>
+fn void RichTextEditor.set_style(self, uint style, bool enabled) @inline => c::r_rich_text_editor_set_style((c::Rid)self, style, (CInt)enabled);
+
+<* Turns a look off where all the selection has it, else on (Ctrl+B...). *>
+fn void RichTextEditor.toggle_style(self, uint style) @inline => c::r_rich_text_editor_toggle_style((c::Rid)self, style);
+
+<*
+ The looks the whole selection has (with no selection: those
+ that what is typed will have), R_RICH_TEXT_LINK when some of it is a link.
+*>
+fn uint RichTextEditor.get_style(self) @inline => c::r_rich_text_editor_get_style((c::Rid)self);
+
+<* Makes the paragraphs of the selection of a kind. Lines of code lose their looks. *>
+fn void RichTextEditor.set_block(self, RichTextBlock block) @inline => c::r_rich_text_editor_set_block((c::Rid)self, (c::RRichTextBlock)block);
+
+<* The kind of the paragraph of the caret. *>
+fn RichTextBlock RichTextEditor.get_block(self) @inline => (RichTextBlock)c::r_rich_text_editor_get_block((c::Rid)self);
+
+<* Indents (`levels` > 0) or outdents the items of lists of the selection (Tab, Shift+Tab). *>
+fn void RichTextEditor.indent(self, CInt levels) @inline => c::r_rich_text_editor_indent((c::Rid)self, levels);
+
+<*
+ Makes the selection a link to `url` (NULL or "": no link any
+ more). With no selection: the link the caret is in; outside of any, the
+ address is typed as a link.
+*>
+fn void RichTextEditor.set_link(self, ZString url) @inline => c::r_rich_text_editor_set_link((c::Rid)self, (char*)url);
+
+<* The address of the link at the caret (or at the start of the selection), NULL when there is none. *>
+fn ZString RichTextEditor.get_link(self) @inline => (ZString)c::r_rich_text_editor_get_link((c::Rid)self);
+
+<* Opens the bar where the address of the link of the selection is typed (Ctrl+K). *>
+fn void RichTextEditor.edit_link(self) @inline => c::r_rich_text_editor_edit_link((c::Rid)self);
+
+fn CInt RichTextEditor.undo(self) @inline => c::r_rich_text_editor_undo((c::Rid)self);
+
+fn CInt RichTextEditor.redo(self) @inline => c::r_rich_text_editor_redo((c::Rid)self);
+
+fn bool RichTextEditor.can_undo(self) @inline => c::r_rich_text_editor_can_undo((c::Rid)self) != 0;
+
+fn bool RichTextEditor.can_redo(self) @inline => c::r_rich_text_editor_can_redo((c::Rid)self) != 0;
+
+fn void RichTextEditor.clear_history(self) @inline => c::r_rich_text_editor_clear_history((c::Rid)self);
+
+<* The text can be selected and copied, not changed; links follow on a plain click. XML: ReadOnly. *>
+fn void RichTextEditor.set_read_only(self, bool read_only) @inline => c::r_rich_text_editor_set_read_only((c::Rid)self, (CInt)read_only);
+
+fn bool RichTextEditor.is_read_only(self) @inline => c::r_rich_text_editor_is_read_only((c::Rid)self) != 0;
+
+<* Text shown while the document is empty. XML: Placeholder. *>
+fn void RichTextEditor.set_placeholder(self, ZString text) @inline => c::r_rich_text_editor_set_placeholder((c::Rid)self, (char*)text);
+
+<* Shows or hides the toolbar (shown by default). XML: Toolbar. *>
+fn void RichTextEditor.set_toolbar(self, bool visible) @inline => c::r_rich_text_editor_set_toolbar((c::Rid)self, (CInt)visible);
+
+fn CInt RichTextEditor.get_toolbar(self) @inline => c::r_rich_text_editor_get_toolbar((c::Rid)self);
+
+<* Formats what is typed as Markdown ("# ", "- ", **bold**...), on by default. XML: MarkdownShortcuts. *>
+fn void RichTextEditor.set_markdown_shortcuts(self, bool enabled) @inline => c::r_rich_text_editor_set_markdown_shortcuts((c::Rid)self, (CInt)enabled);
+
+<* Underlines the misspelled words (off by default; widgets/spelling.c, as TextEditor). XML: SpellCheck, SpellLanguage. *>
+fn void RichTextEditor.set_spell_check(self, bool enabled) @inline => c::r_rich_text_editor_set_spell_check((c::Rid)self, (CInt)enabled);
+
+fn void RichTextEditor.set_spell_language(self, ZString language) @inline => c::r_rich_text_editor_set_spell_language((c::Rid)self, (char*)language);
+
+<* The font of the text (titles are made from it, code is in the monospace font) and its size (0: the theme's). XML: Font, TextSize. *>
+fn void RichTextEditor.set_font(self, Id font, float size) @inline => c::r_rich_text_editor_set_font((c::Rid)self, (c::Rid)font, size);
+
+<* Scrolls so that the caret is seen. *>
+fn void RichTextEditor.scroll_to_caret(self) @inline => c::r_rich_text_editor_scroll_to_caret((c::Rid)self);
+
+fn void RichTextEditor.set_changed_callback(self, RichTextChangedCallback callback, void* user_data) @inline => c::r_rich_text_editor_set_changed_callback((c::Rid)self, (c::RRichTextChangedCallback)callback, user_data);
+
+<* Called when the selection or the caret moved (to update a toolbar of the application). *>
+fn void RichTextEditor.set_selection_callback(self, RichTextChangedCallback callback, void* user_data) @inline => c::r_rich_text_editor_set_selection_callback((c::Rid)self, (c::RRichTextChangedCallback)callback, user_data);
+
+fn void RichTextEditor.set_link_callback(self, RichTextLinkCallback callback, void* user_data) @inline => c::r_rich_text_editor_set_link_callback((c::Rid)self, (c::RRichTextLinkCallback)callback, user_data);
+
+// ---- VideoView
+
+typedef VideoView = inline Widget;
+
+<*
+ VideoView: the picture of a media player, fitted in the widget as an
+ Image (Rvideo_view_set_stretch), with controls over it when asked:
+ play / pause, the time, a bar to go anywhere in it, the sound and its
+ loudness, and full screen when the application handles it. The
+ keyboard: Space or K plays and pauses, Left / Right go 5 seconds back
+ and forth, Home / End to the start and the end, Up / Down change the
+ loudness, M turns the sound off and on. A sound without picture shows
+ its name. Where media cannot be played (Rmedia_is_supported) it shows
+ why.
+
+ The action of the widget (Rwidget_set_action, OnChanged in XML) is
+ fired each time its state changes.
+*>
+fn VideoView video_view_create() @inline => (VideoView)c::r_video_view_create();
+
+<* Returns Its player, for every Rmedia_player_* function (they also take the VideoView itself). *>
+fn Id VideoView.get_player(self) @inline => (Id)c::r_video_view_get_player((c::Rid)self);
+
+<* Shortcuts for Rmedia_player_load_file / _load_url on its player; with AutoPlay, it plays. *>
+fn CInt VideoView.load_file(self, ZString path) @inline => c::r_video_view_load_file((c::Rid)self, (char*)path);
+
+fn CInt VideoView.load_url(self, ZString url) @inline => c::r_video_view_load_url((c::Rid)self, (char*)url);
+
+<* R_TRUE: what is loaded plays at once (XML AutoPlay). Default R_FALSE. *>
+fn void VideoView.set_autoplay(self, CInt autoplay) @inline => c::r_video_view_set_autoplay((c::Rid)self, autoplay);
+
+fn CInt VideoView.get_autoplay(self) @inline => c::r_video_view_get_autoplay((c::Rid)self);
+
+<* How the picture fills the widget, as an Image: R_STRETCH_FIT (the default) keeps all of it. *>
+fn void VideoView.set_stretch(self, Stretch stretch) @inline => c::r_video_view_set_stretch((c::Rid)self, (c::RStretch)stretch);
+
+fn Stretch VideoView.get_stretch(self) @inline => (Stretch)c::r_video_view_get_stretch((c::Rid)self);
+
+<*
+ R_TRUE shows the controls over the bottom of the picture (XML
+ Controls): always while it does not play, while the pointer moves
+ over it or the keyboard uses them; they hide 3 seconds after. Default R_FALSE.
+*>
+fn void VideoView.set_controls(self, bool shown) @inline => c::r_video_view_set_controls((c::Rid)self, (CInt)shown);
+
+fn CInt VideoView.get_controls(self) @inline => c::r_video_view_get_controls((c::Rid)self);
+
+<* Returns R_TRUE while the controls are shown (they hide while it plays). *>
+fn bool VideoView.are_controls_visible(self) @inline => c::r_video_view_are_controls_visible((c::Rid)self) != 0;
+
+<*
+ The controls get a full screen button, which calls this with
+ the state asked for: the application gives the view the room (hides
+ what is around it, makes its window fill the screen) and the button
+ shows the way back. NULL removes the button.
+*>
+fn void VideoView.set_fullscreen_callback(self, VideoViewFullscreenCallback callback, void* user_data) @inline => c::r_video_view_set_fullscreen_callback((c::Rid)self, (c::RVideoViewFullscreenCallback)callback, user_data);
+
+<* The state the button shows (also set by its clicks). *>
+fn void VideoView.set_fullscreen(self, CInt fullscreen) @inline => c::r_video_view_set_fullscreen((c::Rid)self, fullscreen);
+
+fn bool VideoView.is_fullscreen(self) @inline => c::r_video_view_is_fullscreen((c::Rid)self) != 0;
+
 // ---- Window
 
 typedef Window = inline Id;
@@ -7083,6 +7698,29 @@ fn Window window_create(ZString title, CInt width, CInt height, WindowFlags flag
 fn void Window.destroy(self) @inline => c::r_window_destroy((c::Rid)self);
 
 fn bool Window.is_valid(self) @inline => c::r_window_is_valid((c::Rid)self) != 0;
+
+<*
+ Number of windows of the application: every window made with
+ Rwindow_create or from XML that is not destroyed yet, the hidden ones,
+ the splash screen, owned windows (Rwindow_set_owner), the floating
+ windows of dock areas and a window Raven opened to show a dialog
+ included. The window of an inspector (Rwindow_get_inspector) and the
+ one that shows an island in the camera housing are not counted: they
+ belong to their window. A window is no longer counted from the moment
+ it starts to be destroyed (Rwindow_destroy, closed, or with its
+ owner). Menus, lists and popups are inside their window
+ (Rwindow_get_popup_count).
+*>
+alias window_get_count = c::r_window_get_count;
+
+<*
+ Returns The index-th window, from 0 to Rwindow_get_count() - 1, in the
+ order they were created; R_INVALID_ID out of range. Destroying a window
+ moves the ones after it down, and takes the windows it owns with it:
+ to destroy several, read the handles first, then destroy the ones that
+ are still valid (Rwindow_is_valid).
+*>
+fn Window window_get_at(CInt index) @inline => (Window)c::r_window_get_at(index);
 
 <*
  Sets the root widget of the window. The window takes ownership of
@@ -7481,6 +8119,33 @@ fn void Window.set_event_hook(self, WindowEventHook hook, void* user_data) @inli
 fn void Window.register_shortcut(self, Key key, Modifier modifiers, ZString action) @inline => c::r_window_register_shortcut((c::Rid)self, (c::RKey)key, (c::Ruint)modifiers, (char*)action);
 
 fn void Window.unregister_shortcut(self, Key key, Modifier modifiers) @inline => c::r_window_unregister_shortcut((c::Rid)self, (c::RKey)key, (c::Ruint)modifiers);
+
+<*
+ Remembers the window under `key` (several windows take
+ different keys): what was saved under that key is put back now, the
+ size and place at once and the state of the widgets at the next
+ layout, then the window is saved as it changes. NULL stops remembering
+ it (what was saved stays). To see no jump from the default size,
+ create the window with R_WINDOW_HIDDEN, call this, then Rwindow_show
+ (XML does that for Remember="key").
+*>
+fn void Window.set_remember(self, ZString key) @inline => c::r_window_set_remember((c::Rid)self, (char*)key);
+
+<* Returns The key given to Rwindow_set_remember, or NULL. *>
+fn ZString Window.get_remember(self) @inline => (ZString)c::r_window_get_remember((c::Rid)self);
+
+<*
+ Saves the window and its widgets now and writes the file.
+ Returns R_FALSE when the window is not remembered or the file cannot be written.
+*>
+fn bool Window.save_state(self) @inline => c::r_window_save_state((c::Rid)self) != 0;
+
+<*
+ Puts back what was saved for the window now (its widgets
+ included): after the application has built content that was not there
+ at Rwindow_set_remember. @return R_FALSE when nothing was saved for it.
+*>
+fn bool Window.restore_state(self) @inline => c::r_window_restore_state((c::Rid)self) != 0;
 
 <* Settings of one window; NULL: it follows Rtouch_set_settings again. *>
 fn void Window.set_touch_settings(self, TouchSettings* settings) @inline => c::r_window_set_touch_settings((c::Rid)self, (c::RTouchSettings*)settings);
@@ -8595,6 +9260,60 @@ alias drag_external_supported = c::r_drag_external_supported;
 <* R_TRUE from Rdrag_begin_external until its callback was called. *>
 alias drag_external_is_active = c::r_drag_external_is_active;
 
+<*
+ The name of the application, as a reverse domain name
+ ("com.example.notes"): the folder of its remembered state. May be
+ called before Rinit. Without it, RInitDesc::app_name is used, else
+ "raven". Characters other than letters, digits, '.', '-' and '_'
+ become '_'.
+*>
+fn void app_set_id(ZString id) @inline => c::r_app_set_id((char*)id);
+
+<* Returns The id given to Rapp_set_id, else RInitDesc::app_name, else "raven". *>
+fn ZString app_get_id() @inline => (ZString)c::r_app_get_id();
+
+<*
+ Keeps a value of the application in the same file (the last
+ file opened, a choice of the user): it is there at the next launch.
+ NULL removes it. Written with the rest (Rstate_save to write now).
+*>
+fn void state_set_string(ZString key, ZString value) @inline => c::r_state_set_string((char*)key, (char*)value);
+
+<* Returns The value kept under `key`, or `fallback`. Valid until that value changes. *>
+fn ZString state_get_string(ZString key, ZString fallback) @inline => (ZString)c::r_state_get_string((char*)key, (char*)fallback);
+
+<*
+ Forgets everything remembered (windows, widgets and values); the
+ file is emptied at the next save. A window still remembered is saved
+ again when it changes or closes: Rwindow_set_remember(window, NULL)
+ first for a next launch that starts from the defaults.
+*>
+alias state_clear = c::r_state_clear;
+
+<* Writes what changed now. @return R_FALSE when the file cannot be written. *>
+fn bool state_save() @inline => c::r_state_save() != 0;
+
+<*
+ The file of the remembered state. NULL (the default): state.ini
+ in a folder named after Rapp_get_id in RAVEN_STATE_DIR when that
+ variable is set, else in
+   Windows   %APPDATA%
+   macOS     ~/Library/Application Support (iOS: in the sandbox of the application)
+   Linux     $XDG_STATE_HOME, else ~/.local/state
+   Android   the internal storage of the application
+   browsers  /persistent when the application mounted it (Rweb_mount_persistent): kept in IndexedDB
+ A run driven by the environment (RAVEN_HEADLESS, RAVEN_SCRIPT...) has no
+ file unless RAVEN_STATE_DIR is set or a path given here: it remembers in
+ memory only, and Rstate_get_path gives "".
+*>
+fn void state_set_path(ZString path) @inline => c::r_state_set_path((char*)path);
+
+<* Returns The file of the remembered state (it may not exist yet). *>
+fn ZString state_get_path() @inline => (ZString)c::r_state_get_path();
+
+<* Seconds a change has to settle before it is written. Default: 1. *>
+alias state_set_save_delay = c::r_state_set_save_delay;
+
 <* The settings every window follows, unless it has its own. *>
 fn void touch_get_settings(TouchSettings* settings) @inline => c::r_touch_get_settings((c::RTouchSettings*)settings);
 
@@ -8823,6 +9542,109 @@ fn void spell_ignore(ZString word) @inline => c::r_spell_ignore((char*)word);
 <* R_TRUE when PDFium can be loaded (it is, the first time this is asked). *>
 alias pdf_is_available = c::r_pdf_is_available;
 
+<* Returns R_TRUE when the system can play media here (the framework is there). *>
+fn bool media_is_supported() @inline => c::r_media_is_supported() != 0;
+
+<* Returns The framework that plays: "AVFoundation", "Media Foundation", "GStreamer"; "" where none. *>
+fn ZString media_get_backend_name() @inline => (ZString)c::r_media_get_backend_name();
+
+<* A player with nothing loaded, for sound or for pictures drawn by the application. *>
+fn Id media_player_create() @inline => (Id)c::r_media_player_create();
+
+<* Stops and deletes a player made by Rmedia_player_create (the one of a VideoView goes with it). *>
+fn void media_player_destroy(Id player) @inline => c::r_media_player_destroy((c::Rid)player);
+
+<* Returns R_TRUE while the player exists (a sound of Rsound_play is gone once it ended). *>
+fn bool media_player_is_valid(Id player) @inline => c::r_media_player_is_valid((c::Rid)player) != 0;
+
+<*
+ Opens a file; it is then paused at its start (R_MEDIA_LOADING,
+ then R_MEDIA_PAUSED). What was loaded before is stopped.
+ Returns R_FALSE when it cannot even be opened (the state is then R_MEDIA_ERROR).
+*>
+fn bool media_player_load_file(Id player, ZString path) @inline => c::r_media_player_load_file((c::Rid)player, (char*)path) != 0;
+
+<* Opens an address ("https://...", "file:///..."), where the system streams it. *>
+fn CInt media_player_load_url(Id player, ZString url) @inline => c::r_media_player_load_url((c::Rid)player, (char*)url);
+
+<* Stops and lets go of what is loaded (R_MEDIA_EMPTY). *>
+fn void media_player_close(Id player) @inline => c::r_media_player_close((c::Rid)player);
+
+<* Returns The file or address loaded, "" when none. *>
+fn ZString media_player_get_source(Id player) @inline => (ZString)c::r_media_player_get_source((c::Rid)player);
+
+<* Plays. While it loads, it plays as soon as it can; at its end, it starts again. *>
+fn void media_player_play(Id player) @inline => c::r_media_player_play((c::Rid)player);
+
+fn void media_player_pause(Id player) @inline => c::r_media_player_pause((c::Rid)player);
+
+<* Pauses and goes back to the start. *>
+fn void media_player_stop(Id player) @inline => c::r_media_player_stop((c::Rid)player);
+
+<* Goes to a time, in seconds from the start (playing or paused, it stays so). *>
+fn void media_player_seek(Id player, double seconds) @inline => c::r_media_player_seek((c::Rid)player, seconds);
+
+fn MediaState media_player_get_state(Id player) @inline => (MediaState)c::r_media_player_get_state((c::Rid)player);
+
+<* Returns Seconds from the start. *>
+fn double media_player_get_position(Id player) @inline => c::r_media_player_get_position((c::Rid)player);
+
+<* Returns Seconds; 0 while it loads, and for a live stream. *>
+fn double media_player_get_duration(Id player) @inline => c::r_media_player_get_duration((c::Rid)player);
+
+<* Returns R_TRUE when it has a picture; `width` and `height` (may be NULL) receive its size in pixels. *>
+fn bool media_player_get_video_size(Id player, CInt* width, CInt* height) @inline => c::r_media_player_get_video_size((c::Rid)player, width, height) != 0;
+
+fn CInt media_player_has_audio(Id player) @inline => c::r_media_player_has_audio((c::Rid)player);
+
+<* Returns Why it cannot be played, "" when all is well. *>
+fn ZString media_player_get_error(Id player) @inline => (ZString)c::r_media_player_get_error((c::Rid)player);
+
+<* The loudness, 0 (silent) to 1 (as recorded, the default). *>
+fn void media_player_set_volume(Id player, float volume) @inline => c::r_media_player_set_volume((c::Rid)player, volume);
+
+fn float media_player_get_volume(Id player) @inline => c::r_media_player_get_volume((c::Rid)player);
+
+fn void media_player_set_muted(Id player, CInt muted) @inline => c::r_media_player_set_muted((c::Rid)player, muted);
+
+fn CInt media_player_is_muted(Id player) @inline => c::r_media_player_is_muted((c::Rid)player);
+
+<* R_TRUE: at its end it starts again (R_MEDIA_EVENT_ENDED is not sent). *>
+fn void media_player_set_loop(Id player, CInt loop) @inline => c::r_media_player_set_loop((c::Rid)player, loop);
+
+fn CInt media_player_get_loop(Id player) @inline => c::r_media_player_get_loop((c::Rid)player);
+
+<* The speed: 1 normal, 0.5 half, 2 twice (0.25 to 4; the sound follows where the system can). *>
+fn void media_player_set_rate(Id player, float rate) @inline => c::r_media_player_set_rate((c::Rid)player, rate);
+
+fn float media_player_get_rate(Id player) @inline => c::r_media_player_get_rate((c::Rid)player);
+
+<*
+ The picture of now, as a texture to draw (Rdraw_image, an
+ Image): brought up to date by this call, so call it each time you
+ draw, from the UI thread. The same texture all along, while the size of
+ the picture stays the same. R_INVALID_ID before the first picture.
+*>
+fn Texture media_player_get_texture(Id player) @inline => (Texture)c::r_media_player_get_texture((c::Rid)player);
+
+<* Returns The pictures taken from the stream since it was loaded (a measure of the frame rate, a test). *>
+fn CInt media_player_get_frame_count(Id player) @inline => c::r_media_player_get_frame_count((c::Rid)player);
+
+<* Called when the player changes; `player` is the player itself, even for the player of a VideoView. *>
+fn void media_player_set_event_callback(Id player, MediaEventCallback callback, void* user_data) @inline => c::r_media_player_set_event_callback((c::Rid)player, (c::RMediaEventCallback)callback, user_data);
+
+<*
+ Plays a sound once, for the interface (a click, a chime), and
+ forgets it: the player it makes deletes itself at the end, or on an
+ error. Several play at once.
+ Returns That player, valid until the sound ends (to stop it sooner);
+ R_INVALID_ID when it cannot be played.
+*>
+fn Id sound_play(ZString path, float volume) @inline => (Id)c::r_sound_play((char*)path, volume);
+
+<* Stops every sound of Rsound_play. *>
+alias sound_stop_all = c::r_sound_stop_all;
+
 fn Id pdf_document_create() @inline => (Id)c::r_pdf_document_create();
 
 fn void pdf_document_delete(Id document) @inline => c::r_pdf_document_delete((c::Rid)document);
@@ -8995,6 +9817,20 @@ fn ZString diff_unified(ZString left, ZString right, ZString left_name, ZString 
 
 <* The number of changes (runs of lines removed and / or added) between two texts. Any thread. *>
 fn CInt diff_count_changes(ZString left, ZString right, uint flags) @inline => c::r_diff_count_changes((char*)left, (char*)right, flags);
+
+<*
+ Reads a text without drawing it: what an editor checks as the
+ user types. Callable from any thread.
+ Returns The kind of diagram; R_MERMAID_NONE when the text is empty or has an error.
+*>
+fn MermaidKind mermaid_check(ZString source, CInt* error_line) @inline => (MermaidKind)c::r_mermaid_check((char*)source, error_line);
+
+<*
+ What the first error of a text is ("unknown statement \"foo\""),
+ to release with Rmemory_free; NULL when the text has none. `size`
+ receives its length in bytes, and may be NULL. Callable from any thread.
+*>
+fn ZString mermaid_check_message(ZString source, usz* size) @inline => (ZString)c::r_mermaid_check_message((char*)source, size);
 
 <*
  Shows a widget as a dialog of a window. The window takes
@@ -9639,6 +10475,20 @@ fn void host_service_complete(uint request, DeviceResult result, PickedFile* fil
 fn void test_set_deterministic(bool enabled) @inline => c::r_test_set_deterministic((CInt)enabled);
 
 alias test_is_deterministic = c::r_test_is_deterministic;
+
+<*
+ Media players (raven_controls.h, VIDEO AND SOUND) made from now
+ on play a fake clip instead of their file: `duration` seconds of
+ `width` x `height` pictures, `fps` per second, computed from the time
+ (the red channel of the top-left pixel is the number of the picture,
+ modulo 256), with a sound track. It plays on the clock of the
+ animations, so with Rtest_set_deterministic each frame is 1/60 s of
+ it. It opens at the first frame after the load; a source whose name
+ contains "invalid" fails then, one that ends in .wav, .mp3, .m4a, .aac,
+ .ogg or .flac has no picture. Rmedia_is_supported is then R_TRUE.
+ A duration of 0 or less gives the media of the system back.
+*>
+alias test_set_fake_media = c::r_test_set_fake_media;
 
 <*
  Returns What the goldens of this run are made with, "OS-backend":

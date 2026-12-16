@@ -118,6 +118,14 @@ fn String DetectedGame.label(&self)
 	return string::tformat("%s (%s)", title, STORE_NAMES[self.store.ordinal]);
 }
 
+<*
+ Whether the game is really there. A game found by detection needs its exe:
+ uninstalling leaves the Data folder behind when it holds files the game
+ didn't install (Creation Club content, mods), and such a leftover is not a
+ game to list. A game added by hand is the folder the user chose, exe or not.
+*>
+fn bool DetectedGame.installed(&self) => self.exe_path.len > 0 || self.store == MANUAL;
+
 fn void DetectedGame.free(&self)
 {
 	free(self.install_dir.ptr);
@@ -151,6 +159,11 @@ fn List{DetectedGame} detect_all(Allocator allocator)
 			{
 				DetectedGame? g = open_install(allocator, def.id, dir, store_of(dir));
 				if (catch g) continue;
+				if (!g.installed())
+				{
+					g.free();
+					continue;
+				}
 				sz at = found.len();
 				while (at > first && found[at - 1].store.ordinal > g.store.ordinal) at--;
 				found.insert_at(at, g);
@@ -520,14 +533,14 @@ fn String settings_dir(Allocator allocator)
 	return dir;
 }
 
-<* Opens the games of the saved list that are not listed yet; those whose folder is gone or empty are skipped. *>
+<* Opens the games of the saved list that are not listed yet; those whose folder is gone or empty, or (found by detection) whose exe is gone, are skipped. *>
 fn void open_saved_games(Allocator allocator, List{DetectedGame}* games, SavedGame[] saved)
 {
 	foreach (m : saved)
 	{
 		DetectedGame? g = open_folder(allocator, m.id, m.dir, m.store);
 		if (catch g) continue;
-		if (is_listed(games, g.data_dir))
+		if (!g.installed() || is_listed(games, g.data_dir))
 		{
 			g.free();
 			continue;

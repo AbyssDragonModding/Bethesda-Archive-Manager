@@ -60,6 +60,8 @@ You can still run `Bethesda-Archive-Manager.exe` (`Bethesda-Archive-Manager` on 
 - **Copy files out** (extract) with one click, or by dragging them to your desktop. Extracting a model can bring its textures and materials along with it, and models can be exported to OBJ or FBX for Blender and other 3D programs.
 - **Make your own archives** for your mods, for any game, and save the setup as a project to rebuild in one click.
 - **Optimise textures while building**: pick the right format for the game, or shrink them to 50%, 25% or 12.5% for lighter versions of a mod.
+- **Upscale textures with AI** to twice or four times their size, sharp instead of blurry. It runs entirely on your own NVIDIA RTX graphics card: no uploads, no account, no credits, and it works offline.
+- **Pack mods the way Cathedral Assets Optimizer does**: textures in their own archive, very big mods split into several archives, and files the game must read loose left out.
 - **Never touches your originals.** Your game's archives and your mod's files stay exactly as they were.
 
 ## Supported games
@@ -161,6 +163,8 @@ None of these change your files on disk. They only change what goes into the arc
 | Rename a file or folder inside the archive | Select it and press **F2**, or right-click › **Rename…** |
 | Make a new folder | Press **Ctrl+Shift+N**, or right-click an empty spot in the list (or a folder) › **New Folder…**, then drop files onto it. |
 | Add more files | Drop them from Explorer onto any folder in the list. |
+| Move files into another folder of the archive | Drag them onto that folder in the list. Only their place in the archive changes. |
+| Look inside a `.bsa` or `.ba2` in your mod folder | Double-click it. It opens in BAM, where you can browse it and use **Extract Selected**. |
 | Set what kind of texture a file is | Right-click › **Tags** (see [Texture types](#texture-types)). |
 
 A folder you make stays in the list while it's empty and is saved with the project. Archives can't hold empty folders, so one still empty when you build is simply left out.
@@ -171,7 +175,26 @@ The right-hand panel holds the settings for the archive. The defaults suit most 
 
 - **Target Version**: the game the archive is for. Each game reads its own kind of archive, so pick the one your mod is for.
 - **Compression Level**: higher makes a smaller archive but takes longer to build.
-- **Archive Options** (`.bsa` only): **Retain Strings**, **Embed File Names** and **Align Blocks**. Leave them as they are unless you know you need something different.
+- **Archive Options** (`.bsa` only): **Retain Strings**, **Embed File Names** and **Align Blocks**. Leave them as they are unless you know you need something different. **Choose Options From Contents** (on by default) sets Retain Strings and Embed File Names for you from what each archive holds, as Cathedral Assets Optimizer does.
+- **Textures in Their Own Archive** (on by default): see below.
+
+### How your mod is split into archives
+
+BAM packs a mod the way Cathedral Assets Optimizer (CAO) does:
+
+- **Name the archive after your plugin.** For `MyMod.esp`, save it as `MyMod.bsa` (Fallout 4 and Starfield: `MyMod - Main.ba2`). The game loads an archive only when its name matches a plugin.
+- **Textures go in their own archive** for Skyrim SE, Fallout 4 and Starfield:
+
+  | Game | Everything else | Textures |
+  |---|---|---|
+  | Skyrim SE / AE | `MyMod.bsa` | `MyMod - Textures.bsa` |
+  | Fallout 4, Fallout 76, Starfield | `MyMod - Main.ba2` | `MyMod - Textures.ba2` |
+  | Older games | `MyMod.bsa` | (in the same archive) |
+
+  Turn off **Textures in Their Own Archive** to put everything in the one archive you name.
+- **Very big mods are split.** An archive stops at 2000 MB (`.bsa`) or 4000 MB (`.ba2`), and the rest goes in numbered archives: `MyMod1.bsa`, `MyMod1 - Textures.bsa`, `MyMod1 - Main.ba2` … Make an empty plugin with the same name (`MyMod1.esp`) for each, so the game loads it.
+- **Sounds, voices, lip files, scripts, strings and menus are stored uncompressed**, the way the game expects them.
+- **Some files are left out**, shown dimmed in the list: plugins, other archives, readmes and anything else at the top of your mod folder, `.json` and `.mp3` files, and the `SKSE`, `F4SE`, `MCM` and `fomod` folders. These have to stay as loose files. Select one and press **Space** if you really want it packed.
 
 ## Textures
 
@@ -187,6 +210,9 @@ If your project contains textures, **Build Archive…** first asks what to do wi
   | 4096 × 4096 | 2048 × 2048 | 1024 × 1024 | 512 × 512 |
   | 4096 × 2048 | 2048 × 1024 | 1024 × 512 | 512 × 256 |
 
+- **Downscale filter**: how the pixels are blended when a texture is made smaller. The default, **Bicubic Mitchell**, suits almost everything. **Catmull-Rom**, **Lanczos** and **Kaiser** keep more fine detail but can add faint halos at sharp edges; **Box**, **Bilinear**, **Gaussian** and **B-spline** are softer; **Point** keeps hard pixel edges, for pixel art. **Mipmap filter** offers the same choices for the smaller copies the game uses far away.
+
+- **Keep textures the game already reads as they are** (on by default, as in Cathedral Assets Optimizer): a texture already compressed in a format the game reads, with all its mipmaps, goes in unchanged and loses no quality. Only uncompressed textures, ones the game can't use, ones missing mipmaps, and downscaled ones are converted to the formats below. Turn it off to convert every texture.
 - **Format by kind of texture**: each texture is saved in the compression format that suits it. BAM detects transparency by itself.
 
   | Kind of texture | Newer games (Skyrim SE, Fallout 4, Starfield) | Older games |
@@ -203,6 +229,22 @@ If your project contains textures, **Build Archive…** first asks what to do wi
 - **Build Without Changes** packs your textures exactly as they are.
 
 When the build finishes, the status bar tells you how many textures were converted, left as they were, or skipped. A few rare kinds of texture can't be converted, so they're packed unchanged rather than lost.
+
+### Upscaling textures with AI
+
+BAM can make textures two or four times bigger with an AI model (Real-ESRGAN) that adds believable detail instead of blur.
+
+**It all happens on your own computer.** The AI runs on your graphics card, and the models come with BAM. Your textures are never uploaded anywhere. There's no account, no online service and no credits to buy, and it works without an internet connection.
+
+- **From an archive or a project:** select textures (or a folder), right-click › **Upscale with AI…**, set the options and pick a folder. The bigger textures are written there as new `.dds` files with mipmaps, in their usual folders (`textures\…`), so the folder works as a mod. The originals aren't changed.
+- **While building:** tick **Upscale with AI** in the texture options **Build Archive…** shows, and the textures go into the archive upscaled.
+- **AI model:** **Fast** takes about a second for a 2K texture and suits most textures; **Quality** is slower (several seconds a texture) and a little cleaner on photos and painted textures.
+- **Scale:** **2x** (a 2K texture becomes 4K) or **4x** (2K becomes 8K). Textures can't go past 16384 pixels.
+- **Transparency:** **AI** upscales the alpha channel too; **Smooth (Lanczos)** just enlarges it, which is faster and keeps hard cut-out edges clean.
+- **Each kind of texture is treated the way it needs:** normal maps stay valid normal maps, grey maps stay grey, maps that store a different value in each channel (roughness, metal, height, masks…) have each channel upscaled on its own so they don't bleed into each other, and flow maps are only enlarged.
+- The textures are then compressed in the formats set below the AI options, as when optimising.
+
+**What you need:** an NVIDIA RTX graphics card (RTX 20 series or newer) with a recent driver, on Windows or Linux. Some other recent graphics cards may work too, if their driver has the feature the AI needs. When yours can't run it, or on a Mac, the option is greyed out and the dialog says why. The models are in the `models` folder next to BAM; keep it there.
 
 ### Texture types
 
@@ -233,6 +275,8 @@ In an archive the tags only show what the names say. In a project, if a type is 
 | Extract a model with its textures and materials | ✔ | — | — |
 | Export models to OBJ / FBX with their textures | ✔ | — | — |
 | Texture conversion and downscaling when building | ✔ | — | — |
+| AI texture upscaling, on your own graphics card | ✔ | — | — |
+| Splits mods into archives like Cathedral Assets Optimizer | ✔ | — | — |
 | Saved projects | ✔ | — | — |
 
 In short:
@@ -271,7 +315,7 @@ If extracting a particular archive keeps closing the app, turn on **Safe mode fo
 | Alt + double click a folder | Open it and every folder inside it (do it again to close them all) |
 | `*` on the numeric keypad | Open the selected folder and every folder inside it |
 
-The theme button at the top switches between dark and light, and BAM remembers your choice. Until you use it, or when you switch back to the look Windows uses, BAM follows your Windows setting.
+The theme button at the top switches between dark and light, and BAM remembers your choice. Until you use it, or when you switch back to the look your system uses, BAM follows your system's dark or light setting.
 
 ## Command line
 
@@ -287,4 +331,10 @@ Bethesda-Archive-Manager.exe --export-model <archive> <part of a path> <out-fold
 Bethesda-Archive-Manager.exe --convert-texture <in.dds> <out.dds> <GAME>   process one texture as a build would
 ```
 
-`TARGET` is one of `MORROWIND`, `OBLIVION`, `FALLOUT3_SKYRIM_LE`, `SKYRIM_SE`, `FO4_GENERAL`, `FO4_TEXTURES`, `FO4NG_GENERAL`, `FO4NG_TEXTURES`, `STARFIELD_GENERAL` or `STARFIELD_TEXTURES`. Add `--textures <GAME>` to `--build` to process the textures first. Run `Bethesda-Archive-Manager.exe --help` for every option.
+`TARGET` is one of `MORROWIND`, `OBLIVION`, `FALLOUT3_SKYRIM_LE`, `SKYRIM_SE`, `FO4_GENERAL`, `FO4_TEXTURES`, `FO4NG_GENERAL`, `FO4NG_TEXTURES`, `STARFIELD_GENERAL` or `STARFIELD_TEXTURES`. `--build` splits a mod into archives as the app does; add `--one-archive` after the target for a single archive. Add `--textures <GAME>` to `--build` to process the textures first. With it you can also add:
+
+- `--ai fast|quality`, `--ai-scale 2|4` and `--ai-alpha ai|lanczos` to upscale the textures with AI;
+- `--resample NAME` to pick the downscale filter (for example `--resample LANCZOS3`) and `--filter NAME` for the mipmaps;
+- `--convert-all` to convert every texture, even ones the game already reads.
+
+On Linux and Mac the program is called `Bethesda-Archive-Manager` instead of `Bethesda-Archive-Manager.exe`. Run `Bethesda-Archive-Manager.exe --help` for every option.

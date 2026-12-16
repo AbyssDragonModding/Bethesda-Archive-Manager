@@ -1,8 +1,9 @@
 <*
  Resampling: downscaling and mipmap generation.
 
- A separable filter (Mitchell-Netravali by default, B = C = 1/3), clamped at
- the edges. sRGB data is filtered in linear light and converted back.
+ A separable filter (Mitchell-Netravali by default, B = C = 1/3; see Filter
+ for the others), clamped at the edges. Point takes the source pixel under
+ each output pixel's centre, as a GPU's point sampling does. sRGB data is filtered in linear light and converted back.
  Alpha is filtered on its own ("separate alpha"); without it the colour is
  weighted by alpha so transparent pixels do not bleed into the visible ones.
  Rows are filtered horizontally on demand into a small ring, so a 4K
@@ -11,31 +12,108 @@
 module bam::textures;
 import std::math;
 
-enum Filter : char
+<*
+ The filters, in the order the dialog lists them after the default. New ones
+ go at the end: the ordinal is what the dialog's ComboBoxes select.
+*>
+enum Filter : char (String key)
 {
-	MITCHELL,
-	TRIANGLE,
-	BOX,
+	MITCHELL    { "MITCHELL" },     // bicubic B = C = 1/3: the default
+	TRIANGLE    { "TRIANGLE" },     // bilinear
+	BOX         { "BOX" },          // area average
+	POINT       { "POINT" },        // nearest pixel, no filtering
+	CATMULL_ROM { "CATMULL_ROM" },  // bicubic B = 0, C = 1/2: sharper than Mitchell
+	B_SPLINE    { "B_SPLINE" },     // bicubic B = 1, C = 0: soft, never rings
+	GAUSSIAN    { "GAUSSIAN" },     // sigma 1/2
+	LANCZOS2    { "LANCZOS2" },
+	LANCZOS3    { "LANCZOS3" },
+	KAISER      { "KAISER" },       // windowed sinc, width 3, alpha 4 (as NVIDIA Texture Tools)
 }
 
 fn String Filter.label(self)
 {
 	switch (self)
 	{
-		case MITCHELL: return "Mitchell";
-		case TRIANGLE: return "Triangle (bilinear)";
-		case BOX: return "Box";
+		case MITCHELL: return "Bicubic Mitchell (default)";
+		case TRIANGLE: return "Bilinear (triangle)";
+		case BOX: return "Box (average)";
+		case POINT: return "Point (nearest)";
+		case CATMULL_ROM: return "Bicubic Catmull-Rom";
+		case B_SPLINE: return "Cubic B-spline (soft)";
+		case GAUSSIAN: return "Gaussian (soft)";
+		case LANCZOS2: return "Lanczos 2";
+		case LANCZOS3: return "Lanczos 3 (sharp)";
+		case KAISER: return "Kaiser";
 	}
 }
 
+<* The filter named `name` on the command line (its key, any case). *>
+fn Filter? filter_from_name(String name)
+{
+	foreach (f : Filter::values)
+	{
+		if (f.key.len != name.len) continue;
+		bool same = true;
+		for (sz i = 0; i < name.len && same; i++)
+		{
+			char c = name[i];
+			if (c >= 'a' && c <= 'z') c -= 32;
+			same = c == f.key[i];
+		}
+		if (same) return f;
+	}
+	return NOT_FOUND~;
+}
+
+<* How far the kernel reaches, in source pixels at 1:1. *>
 fn float Filter.support(self)
 {
 	switch (self)
 	{
-		case MITCHELL: return 2.0f;
+		case MITCHELL:
+		case CATMULL_ROM:
+		case B_SPLINE:
+		case GAUSSIAN:
+		case LANCZOS2:
+			return 2.0f;
 		case TRIANGLE: return 1.0f;
-		case BOX: return 0.5f;
+		case BOX:
+		case POINT:
+			return 0.5f;
+		case LANCZOS3:
+		case KAISER:
+			return 3.0f;
 	}
+}
+
+<* The Mitchell-Netravali family of cubics. *>
+fn float cubic(float x, float b, float c)
+{
+	if (x < 1) return ((12 - 9 * b - 6 * c) * x * x * x + (-18 + 12 * b + 6 * c) * x * x + (6 - 2 * b)) / 6;
+	if (x < 2) return ((-b - 6 * c) * x * x * x + (6 * b + 30 * c) * x * x + (-12 * b - 48 * c) * x + (8 * b + 24 * c)) / 6;
+	return 0;
+}
+
+fn double sinc(double x)
+{
+	if (math::abs(x) < 1e-6) return 1;
+	double px = math::PI * x;
+	return math::sin(px) / px;
+}
+
+<* The modified Bessel function of the first kind, order 0 (its power series). *>
+fn double bessel_i0(double x)
+{
+	double sum = 1;
+	double term = 1;
+	double q = x * x / 4;
+	for (int k = 1; k < 50; k++)
+	{
+		term *= q / ((double)k * k);
+		sum += term;
+		if (term < sum * 1e-12) break;
+	}
+	return sum;
 }
 
 fn float Filter.weight(self, float x)
@@ -43,16 +121,25 @@ fn float Filter.weight(self, float x)
 	x = math::abs(x);
 	switch (self)
 	{
-		case MITCHELL:
-			const float B = 1.0f / 3;
-			const float C = 1.0f / 3;
-			if (x < 1) return ((12 - 9 * B - 6 * C) * x * x * x + (-18 + 12 * B + 6 * C) * x * x + (6 - 2 * B)) / 6;
-			if (x < 2) return ((-B - 6 * C) * x * x * x + (6 * B + 30 * C) * x * x + (-12 * B - 48 * C) * x + (8 * B + 24 * C)) / 6;
-			return 0;
+		case MITCHELL: return cubic(x, 1.0f / 3, 1.0f / 3);
+		case CATMULL_ROM: return cubic(x, 0, 0.5f);
+		case B_SPLINE: return cubic(x, 1, 0);
 		case TRIANGLE:
 			return x < 1 ? 1 - x : 0;
 		case BOX:
+		case POINT:
 			return x <= 0.5f ? 1 : 0;
+		case GAUSSIAN:
+			return x < 2 ? (float)math::exp(-2.0 * x * x) : 0;
+		case LANCZOS2:
+			return x < 2 ? (float)(sinc(x) * sinc(x / 2.0)) : 0;
+		case LANCZOS3:
+			return x < 3 ? (float)(sinc(x) * sinc(x / 3.0)) : 0;
+		case KAISER:
+			const double ALPHA = 4;
+			if (x >= 3) return 0;
+			double t = x / 3.0;
+			return (float)(sinc(x) * bessel_i0(ALPHA * math::sqrt(1 - t * t)) / bessel_i0(ALPHA));
 	}
 }
 
@@ -105,6 +192,13 @@ fn Taps make_taps(Filter f, uint src, uint dst, Allocator allocator)
 	for (uint o = 0; o < dst; o++)
 	{
 		float center = (o + 0.5f) * scale;
+		if (f == POINT)
+		{
+			t.index[(sz)o * t.max] = math::clamp((int)math::floor(center), 0, (int)src - 1);
+			t.weight[(sz)o * t.max] = 1;
+			t.count[o] = 1;
+			continue;
+		}
 		int lo = (int)math::floor(center - radius);
 		int hi = (int)math::ceil(center + radius);
 		int n = 0;

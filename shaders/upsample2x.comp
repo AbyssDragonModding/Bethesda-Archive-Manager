@@ -1,0 +1,27 @@
+#version 460
+// Nearest neighbour 2x upsampling between padded fp16 tensors (C channels, same stride).
+#include "common.glsl"
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform PC {
+    F16Buf src;
+    F16Buf dst;
+    uint W;      // source interior width
+    uint H;      // source interior height
+    uint C;      // channels (== stride)
+} pc;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64;
+    uint W2 = pc.W * 2;
+    uint total = W2 * pc.H * 2 * pc.C;
+    if (i >= total) return;
+    uint c = i % pc.C;
+    uint p = i / pc.C;
+    uint x = p % W2;
+    uint y = p / W2;
+    uint s = ((y / 2 + 1) * (pc.W + 2) + (x / 2 + 1)) * pc.C + c;
+    uint d = ((y + 1) * (W2 + 2) + (x + 1)) * pc.C + c;
+    pc.dst.d[d] = pc.src.d[s];
+}

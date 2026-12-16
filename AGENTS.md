@@ -39,6 +39,10 @@ c3c test                                                 # unit tests (test/), n
 
 - `--trust=full` is required for builds: the `copy-raven-dll` prepare step runs `xcopy`
   to put `raven.dll` next to the exes.
+- The release targets also run `copy-release-files` (`copy-release-files-linux` on Linux),
+  so `build/release` runs complete like the release zip: `models/` (the AI upscaling
+  weights and their licence), `README.md`, `LICENSE` and `LICENSE-raven`. It writes no
+  `version.txt`, so the launcher treats the folder as a developer build and never updates it.
 - The targets above are Windows-only (Win32 libraries, the `.res` icon, `xcopy`). Linux and
   macOS have their own, named (c3c has no per-system settings):
 
@@ -93,8 +97,11 @@ c3c test                                                 # unit tests (test/), n
   block the UI thread on IO.
 - **Look:** the app follows the OS dark or light mode (`Look.NATIVE_DARK` / `NATIVE_LIGHT`)
   and uses a custom title bar (`CustomHeader="true"` with a `HeaderBar`).
-- **Virtualization:** the main file grid builds rows only for what is on screen, so
-  archives with hundreds of thousands of files scroll without lag. Don't add
+- **Virtualization:** the main file list (`src/gui/file_list.c3`) is one Raven `Custom`
+  drawn by hand, not a `TreeView` (whose rows hold one line): a file's name over its
+  path, its texture type's pill on the right, folders in rows of the same height. It keeps the nodes of
+  the open folders in order (`FileList.rows`, `tops`) and paints only the rows on
+  screen, so archives with hundreds of thousands of files scroll without lag. Don't add
   per-file widgets.
 
 ### 3.2 Concurrency and performance
@@ -144,6 +151,10 @@ c3c test                                                 # unit tests (test/), n
   implemented. Console-only formats are not supported.
 - **Textures** (`src/textures/`): DDS reading and writing, BC1–BC7 encode and decode, and
   resampling. There are per-game presets for the texture-processing dialog.
+  `resample.c3` is one separable resampler with a `Filter` per kernel (Mitchell, the
+  default, Catmull-Rom, B-spline, triangle, box, point, Gaussian, Lanczos 2/3, Kaiser);
+  `TextureSettings.downscale_filter` drives the downscale (`--resample`), `filter` the
+  mipmaps (`--filter`). New filters go at the end of the enum: the dialog selects by ordinal.
 - **Models** (`src/meshes/`): NIF (old and new versions), Starfield meshes and
   materials (`.bgsm`/`.bgem`/`.mat`), a software rasterizer for previews, and a resolver
   that finds a model's textures and materials so they can be extracted with it.
@@ -178,8 +189,73 @@ c3c test                                                 # unit tests (test/), n
   written by `encode_picture` (`src/textures/picture.c3`: PNG, BMP, TGA) under their
   archive folders. The right-click menus build one **Export** submenu with Models and
   Textures parts (`add_export_items` in `components.c3`).
+- **Archive sets like CAO** (`src/formats/split.c3`): a build follows Cathedral Assets
+  Optimizer (CAO 7 / bethutil `btu::bsa`). `role_of` sorts each path into STANDARD,
+  TEXTURE (own archive: SSE, BA2 DX10), INCOMPRESSIBLE (stored) or LEFT_OUT (dimmed at
+  staging); `plan_archives` splits textures and caps each archive (`max_archive_size`:
+  2000 MiB BSA, 4000 MiB BA2) by on-disk size, in path order; `archive_name` / `plan_path`
+  give CAO's names (`Mod.bsa`, `Mod - Textures.bsa`, `Mod - Main.ba2`, numbered `Mod1…`).
+  `jobs::start_build` writes the set one archive after another and deletes it whole on
+  failure. `BuildOptions.split_textures` and `auto_flags` (per-archive retain strings /
+  embed names / retain file names from contents, `Builder.auto_flags`) are on for new
+  projects and off for manifests without those keys. Not copied from CAO: dummy plugins,
+  largest-first filling, compressed-size limits, FNV's no-compression profile.
+  `TextureSettings.keep_compatible` (on by default) keeps textures `game_reads` accepts,
+  CAO's format whitelist, unless downscaled or missing mipmaps.
 - **Projects** (`src/core/project.c3`): `.bamproj` build manifests that hold
-  work-in-progress archives.
+  work-in-progress archives. `StagedFile.path` is the archive path (lower case);
+  `StagedFile.disk` keeps the file's name as it is on disk, and the manifest is written
+  with that case. Manifests from 1.2.2 hold lower-case paths: on Linux `Project.load`
+  finds them with `platform::NocaseLookup` (lists each folder once). Every read of a
+  staged file goes through `Project.location`.
+- **AI upscaling** (`src/upscale/`, ported from the TextureUp project): Real-ESRGAN on
+  the GPU with Vulkan compute and `VK_KHR_cooperative_matrix` (fp16 16×16×16 tiles;
+  buffers by device address in push constants, no descriptor sets). Files:
+  `loader.c3` loads the Vulkan loader at run time (`LoadLibrary` / `dlopen` of
+  `vulkan-1.dll`, `libvulkan.so.1`, `libvulkan.1.dylib`) into the table `gpu::api`
+  (`vk_api.c3`, generated by `scripts/gen_vk_api.py` from `lib/vulkan.c3l`), so the app
+  starts without a Vulkan driver; the vendored `lib/vulkan.c3l/manifest.json` was changed
+  to link nothing. `gpu.c3` picks a device (Vulkan 1.3, the extension, fp16 coopmat;
+  discrete first, compute-only queue family) and `probe()`s it; `network.c3` builds the
+  two networks (Fast: SRVGGNetCompact `realesr-general-x4v3`; Quality: RRDBNet
+  `RealESRGAN_x4plus`, both 4x) from the SPIR-V in `resources/shaders/*.spv` (embedded);
+  `tiling.c3` cuts 512 px tiles with a 16 px overlap (mirrored edges) and halves the tile
+  on GPU out-of-memory; `weights.c3` reads the `.tuw` files; `upscale.c3` is the
+  service: one GPU thread (normal priority, not the pool, so the pool's 90% CPU cap never
+  stalls the GPU queue) owns Vulkan, pool workers post passes to it and wait, at most
+  `MAX_IN_FLIGHT` (2) textures hold their big float buffers at a time, and the GPU is
+  released after each job. `upscale_image` keeps TextureUp's rules per `TexTag`
+  (`textures::ai_method`): RGB through the network in stored sRGB values, grey maps kept
+  grey, packed masks (metal, roughness, AO, height, gloss, opacity, env mask) one channel
+  at a time, flow maps Lanczos only, normal maps renormalised (Z clamped unless
+  model-space); alpha by the network or Lanczos. 2x is the network's 4x halved with a float
+  Lanczos3; that and `compose` run in row chunks on the caller and free pool workers
+  (`par_rows`, which never waits on a busy pool). Errors are faults (`NO_VULKAN`,
+  `NO_DEVICE`, `NO_COOPMAT`, `MODELS_MISSING`, `TOO_LARGE` …); `upscale::status()` /
+  `check_async()` (started at app start) give the dialog its greyed-out reason.
+  - **Hooks:** `TextureSettings.ai` (`AiUpscale`, `src/textures/ai.c3`) makes
+    `textures::process` upscale instead of downscale; builds use it as is, and right click
+    › **Upscale with AI…** (`gui/upscale_textures.c3`, `UPSCALE_TEXTURES` /
+    `UPSCALE_CONFIRMED`) runs `jobs::start_upscale` (`JobKind.UPSCALE`) into a folder. The
+    texture dialog has an AI row and an upscale mode (`show_texture_dialog(…, true)`).
+    CLI: `--ai`, `--ai-scale`, `--ai-alpha` with `--convert-texture` / `--build --textures`.
+  - **Weights** are not embedded: `models/realesr-general-x4v3.tuw` (2.4 MB) and
+    `models/realesrgan-x4plus.tuw` (33 MB) sit beside the exe (`models_dir()` also looks in
+    the bundle's `Resources/models` and `../models`), with `models/LICENSE-Real-ESRGAN`
+    (BSD-3, must ship with them; the release zips for Windows and Linux copy the folder).
+    They are TUW2: TextureUp's `scripts/convert_pth.py` makes TUW1 (f32) from the
+    PyTorch `.pth`, and `scripts/convert_tuw.py` turns that into TUW2 (conv weights fp16,
+    round to nearest even; biases and PReLU f32), half the size, the same output.
+  - **Shaders:** GLSL in `shaders/`, compiled to `resources/shaders/*.spv` with
+    `scripts/build_shaders.ps1` (needs `glslc` from the Vulkan SDK); run it after changing
+    a shader, the `.spv` files are checked in and embedded.
+  - Checked on an RTX 4080 SUPER against TextureUp on Skyrim's `femalebody_1.dds` and
+    `_msn.dds` (2048 → 4096, BC1): 83–85 dB PSNR between the two outputs; Fast about 1.3 s
+    a texture in one process (TextureUp 0.75 s: BAM's BC1 encoder and mip chain are
+    slower), Quality about 6 s (TextureUp 5.4 s). `test/upscale_test.c3` runs without a GPU
+    (weights, tiling seams, normals, channels); its GPU test compares with a CPU reference
+    and is skipped without a device or the models. Not done: macOS (MoltenVK has no
+    cooperative matrices), non-NVIDIA cards are untested.
 
 ## 5. GUI layout
 
@@ -246,14 +322,19 @@ c3c test                                                 # unit tests (test/), n
 src/
 ├── app.c3            entry point: GUI start-up and the command-line modes
 ├── gui/              state.c3 (Model, Msg, update), view.c3 (View, render),
-│                     components.c3 (custom widgets, dialogs), preview*.c3,
+│                     components.c3 (custom widgets, dialogs), file_list.c3
+│                     (the main file list), preview*.c3,
 │                     texture_dialog.c3, prefetch.c3, convert.c3 (model export),
-│                     preview_all.c3, view_cube.c3, export_textures.c3
+│                     preview_all.c3, view_cube.c3, export_textures.c3,
+│                     upscale_textures.c3 (right click › Upscale with AI)
 ├── core/             threading, jobs, cache (LRU), detection, project,
 │                     filetree, pattern (filters), settings (settings.toml)
-├── formats/          archive.c3 (common Archive), bsa.c3, ba2.c3, builder.c3,
+├── formats/          archive.c3 (common Archive), bsa.c3, ba2.c3, builder.c3, split.c3 (CAO sets),
 │                     compression.c3, dds.c3, binary.c3
-├── textures/         BC codecs, image, resampling, presets, processing, PNG / BMP / TGA writing
+├── textures/         BC codecs, image, resampling, presets, processing, PNG / BMP / TGA writing,
+│                     ai.c3 (AI upscale settings, method per texture type)
+├── upscale/          AI upscaling on the GPU: Vulkan loader, device, networks, tiling, weights,
+│                     the GPU service thread (upscale.c3)
 ├── meshes/           NIF and Starfield models, materials, rasterizer, related files,
 │                     OBJ / FBX export
 ├── platform/         per-system helpers: console/args/own exe path, exe icons (Windows API;
@@ -265,6 +346,8 @@ src/
 launcher/             the updater exe: checks GitHub releases, installs, starts the app
                       (http.c3: WinHTTP on Windows, the curl command on Linux and macOS)
 resources/ui/         XML layouts      resources/icons/  SVG and app icons
+resources/shaders/    SPIR-V of shaders/ (GLSL)   models/  AI weights (.tuw) + licence
+lib/vulkan.c3l/       Vulkan bindings (types only: the loader is opened at run time)
 test/                 unit tests (c3c test)
 ```
 

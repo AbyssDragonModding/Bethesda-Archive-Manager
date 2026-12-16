@@ -243,3 +243,133 @@ fn void preview_shows_alpha() @test
 	textures::view_pixel(&half, &out, 0, 0, ALPHA, 8);
 	assert(out == (char[4]){ 128, 128, 128, 255 }, "alpha only: grey");
 }
+
+struct FilterCase
+{
+	Filter filter;
+	char[4] red;
+	char[4] green;
+}
+
+<*
+ Every filter downscaling 2×: an 8-wide image whose red is a step and whose
+ green is one bright column, in linear data so the numbers are plain. The
+ expected values come from a separate reference (double precision, the same
+ kernels, edge pixels repeated, weights normalized), so ±1 for rounding.
+*>
+fn void resample_filters_downscale_2x() @test
+{
+	FilterCase[*] cases = {
+		{ MITCHELL, { 9, 32, 164, 77 }, { 0, 100, 33, 0 } },
+		{ TRIANGLE, { 10, 34, 159, 78 }, { 0, 96, 32, 0 } },
+		{ BOX, { 10, 10, 200, 60 }, { 0, 128, 0, 0 } },
+		{ POINT, { 10, 10, 200, 60 }, { 0, 255, 0, 0 } },
+		{ CATMULL_ROM, { 8, 24, 178, 72 }, { 0, 111, 29, 0 } },
+		{ B_SPLINE, { 10, 47, 136, 87 }, { 9, 78, 40, 0 } },
+		{ GAUSSIAN, { 10, 38, 151, 81 }, { 4, 90, 33, 0 } },
+		{ LANCZOS2, { 8, 24, 178, 71 }, { 0, 111, 30, 0 } },
+		{ LANCZOS3, { 7, 22, 182, 70 }, { 0, 114, 35, 0 } },
+		{ KAISER, { 7, 22, 181, 70 }, { 0, 113, 34, 0 } },
+	};
+	assert(cases.len == Filter::len, "a case for every filter");
+	char[8] red = { 10, 10, 10, 10, 200, 200, 60, 60 };
+	char[8] green = { 0, 0, 0, 255, 0, 0, 0, 0 };
+	@pool()
+	{
+		Image img = textures::image_new(8, 8, tmem);
+		for (uint y = 0; y < 8; y++)
+		{
+			for (uint x = 0; x < 8; x++) img.px[(sz)(y * 8 + x) * 4 : 4] = (char[4]){ red[x], green[x], 128, 255 }[..];
+		}
+		foreach (c : cases)
+		{
+			ResampleOptions o = { .filter = c.filter };
+			Image half = textures::resample(&img, 4, 4, &o, tmem);
+			for (uint y = 0; y < 4; y++)
+			{
+				for (uint x = 0; x < 4; x++)
+				{
+					char* p = &half.px[(sz)(y * 4 + x) * 4];
+					assert(math::abs((int)p[0] - c.red[x]) <= 1, "%s red %d: %d, not %d", c.filter.key, x, p[0], c.red[x]);
+					assert(math::abs((int)p[1] - c.green[x]) <= 1, "%s green %d: %d, not %d", c.filter.key, x, p[1], c.green[x]);
+					assert(p[2] == 128 && p[3] == 255, "%s: a flat channel stays flat", c.filter.key);
+				}
+			}
+		}
+	};
+}
+
+<* A flat colour stays flat through every filter: sRGB or linear, alpha separate or weighting the colour, any size. *>
+fn void resample_filters_keep_flat_colour() @test
+{
+	@pool()
+	{
+		Image img = textures::image_new(16, 12, tmem);
+		for (sz i = 0; i < img.px.len; i += 4) img.px[i:4] = (char[4]){ 200, 100, 50, 180 }[..];
+		foreach (f : Filter::values)
+		{
+			for (int mode = 0; mode < 4; mode++)
+			{
+				ResampleOptions o = { .filter = f, .srgb = mode & 1 != 0, .weighted_alpha = mode & 2 != 0 };
+				foreach (size : (uint[2][*]){ { 8, 6 }, { 4, 3 }, { 5, 7 }, { 1, 1 } })
+				{
+					Image out = textures::resample(&img, size[0], size[1], &o, tmem);
+					for (sz i = 0; i < out.px.len; i += 4)
+					{
+						assert(math::abs((int)out.px[i] - 200) <= 1 && math::abs((int)out.px[i + 1] - 100) <= 1
+							&& math::abs((int)out.px[i + 2] - 50) <= 1 && math::abs((int)out.px[i + 3] - 180) <= 1,
+							"%s mode %d to %dx%d: %d %d %d %d", f.key, mode, size[0], size[1], out.px[i], out.px[i + 1], out.px[i + 2], out.px[i + 3]);
+					}
+				}
+			}
+		}
+	};
+}
+
+fn void filters_by_name_and_downscale_default() @test
+{
+	assert(textures::filter_from_name("LANCZOS3")!! == LANCZOS3);
+	assert(textures::filter_from_name("catmull_rom")!! == CATMULL_ROM, "any case");
+	assert(@catch(textures::filter_from_name("SINC")));
+	foreach (f : Filter::values) assert(textures::filter_from_name(f.key)!! == f);
+	foreach (g : TexGame::values)
+	{
+		TextureSettings s = textures::defaults_for(g);
+		assert(s.downscale_filter == MITCHELL && s.filter == MITCHELL, "today's result stays the default");
+	}
+}
+
+<* The downscale uses downscale_filter, the mipmaps filter. *>
+fn void process_uses_the_downscale_filter() @test
+{
+	@pool()
+	{
+		DdsInfo info = { .width = 16, .height = 16, .mips = 1, .dxgi = dds::DXGI_B8G8R8A8_UNORM };
+		char[] file = mem::talloc_array(char, dds::LEGACY_HEADER + 16 * 16 * 4);
+		uint h = dds::build(&info, file);
+		for (sz i = h; i < file.len; i += 4) file[i:4] = (char[4]){ (char)(i * 7 % 251), (char)(i % 13 * 9), 90, 255 }[..];
+		TextureSettings s = textures::defaults_for(SKYRIM_SE);
+		s.downscale = 1;
+		s.rules[MapKind.DIFFUSE.ordinal] = { KEEP, false, true };
+		s.downscale_filter = POINT;
+		s.filter = BOX;
+		Processed r = textures::process("textures\\test\\wall.dds", file, &s, mem)!!;
+		defer free(r.data.ptr);
+		DdsInfo out = dds::parse(r.data)!!;
+		assert(out.width == 8 && out.mips == 4 && out.dxgi == dds::DXGI_B8G8R8A8_UNORM);
+		char[] top = r.data[out.header_size:8 * 8 * 4];
+		for (uint y = 0; y < 8; y++)
+		{
+			for (uint x = 0; x < 8; x++)
+			{
+				sz from = h + (sz)((2 * y + 1) * 16 + 2 * x + 1) * 4;
+				assert(top[(sz)(y * 8 + x) * 4 : 4] == file[from : 4], "point: the pixel under the centre (%d, %d)", x, y);
+			}
+		}
+		// the mipmaps: box averages of the top level
+		char[] mip = r.data[out.header_size + 8 * 8 * 4 : 4 * 4 * 4];
+		int sum;
+		foreach (k : (int[4]){ 0, 1, 8, 9 }) sum += top[k * 4];
+		assert(math::abs((int)mip[0] - (sum + 2) / 4) <= 1, "box mip %d, not %d", mip[0], (sum + 2) / 4);
+	};
+}

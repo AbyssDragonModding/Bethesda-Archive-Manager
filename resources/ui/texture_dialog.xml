@@ -1,14 +1,45 @@
 <!--
-  The texture dialog: opens when a build includes .dds files. Which game
-  the archive is for, the downscale, the mipmap filter, and per kind of map
+  The texture dialog: opens when a build includes .dds files, and for
+  right click › Upscale with AI (the AI row on, the build buttons swapped
+  for Upscale). The AI upscale row, which game
+  the archive is for, the downscale and its filter, the mipmap filter, and per kind of map
   the format, colour space and mipmaps. Picking a game resets the rows to
   that game's defaults (src/textures/presets.c3); every value can then be
   changed. src/gui/components.c3 fills and reads the named widgets.
 -->
 <Border Padding="22,20,22,18" MinWidth="720">
     <VBox Spacing="10">
-        <Label TextSize="19">Process textures</Label>
+        <Label Name="title" TextSize="19">Process textures</Label>
         <Label Name="summary" Wrap="true" Opacity="0.75"/>
+
+        <HBox Spacing="12">
+            <VBox Spacing="4" Slot.Fill="1">
+                <Checkbox Name="ai_on" Text="Upscale with AI" OnChanged="tex.ai" Tooltip="Make the textures 2 or 4 times larger with an AI that adds believable detail, on your graphics card (NVIDIA RTX). Textures are then compressed and get mipmaps as set below. Normal maps stay normal maps; flow maps are only resized."/>
+                <Label Name="ai_status" TextSize="12" Opacity="0.6" Wrap="true"/>
+            </VBox>
+            <VBox Spacing="4" Width="130">
+                <Label>AI model</Label>
+                <ComboBox Name="ai_model" Tooltip="Fast suits most textures and takes a fraction of a second each. Quality keeps finer detail and is about 15 times slower.">
+                    <Item Text="Fast"/>
+                    <Item Text="Quality"/>
+                </ComboBox>
+            </VBox>
+            <VBox Spacing="4" Width="90">
+                <Label>Scale</Label>
+                <ComboBox Name="ai_scale" Tooltip="How much larger the textures become. 2x turns a 1K texture into 2K; 4x into 4K.">
+                    <Item Text="2x"/>
+                    <Item Text="4x"/>
+                </ComboBox>
+            </VBox>
+            <VBox Spacing="4" Width="150">
+                <Label>Transparency</Label>
+                <ComboBox Name="ai_alpha" Tooltip="How the see-through part (or the specular mask kept in alpha) is enlarged: by the AI too, or smoothly resized (faster, softer).">
+                    <Item Text="AI"/>
+                    <Item Text="Smooth (Lanczos)"/>
+                </ComboBox>
+            </VBox>
+        </HBox>
+        <Separator/>
 
         <HBox Spacing="12">
             <VBox Spacing="4" Slot.Fill="1">
@@ -17,12 +48,16 @@
             </VBox>
             <VBox Spacing="4" Slot.Fill="1">
                 <Label>Downscale</Label>
-                <ComboBox Name="downscale" Tooltip="Make the textures smaller: they take less memory and disk space but look less sharp. Good for performance or lite versions of a mod.">
+                <ComboBox Name="downscale" OnChanged="tex.downscale" Tooltip="Make the textures smaller: they take less memory and disk space but look less sharp. Good for performance or lite versions of a mod.">
                     <Item Text="Keep size"/>
                     <Item Text="50%"/>
                     <Item Text="25%"/>
                     <Item Text="12.5%"/>
                 </ComboBox>
+            </VBox>
+            <VBox Spacing="4" Slot.Fill="1">
+                <Label>Downscale filter</Label>
+                <ComboBox Name="downscale_filter" Tooltip="How the pixels are blended when the textures are made smaller. Bicubic Mitchell (the default) suits almost everything. Catmull-Rom and Lanczos keep more detail but can add faint halos at sharp edges; Box, Bilinear, Gaussian and B-spline are softer; Point keeps hard pixel edges (pixel art). Only used when downscaling."/>
             </VBox>
             <VBox Spacing="4" Slot.Fill="1">
                 <Label>Mipmap filter</Label>
@@ -31,6 +66,7 @@
         </HBox>
         <Checkbox Name="separate_alpha" Text="Shrink transparency on its own (textures with transparency)" Tooltip="Works out the see-through part of each mipmap separately from the colour. Leave on unless see-through edges such as hair or leaves look wrong from a distance."/>
         <Checkbox Name="downscale_ui" Text="Also downscale UI icons and HUD textures" Tooltip="Menu and HUD textures are normally kept full size so they stay sharp on screen."/>
+        <Checkbox Name="keep_compatible" Text="Keep textures the game already reads as they are" Tooltip="Like Cathedral Assets Optimizer: a texture that is already compressed in a format the game reads, with all its mipmaps, goes in unchanged, so it loses no quality. Only uncompressed textures, ones in a format the game can't use, ones missing mipmaps, and downscaled ones are converted. Turn off to convert every texture to the formats below."/>
         <Checkbox Name="write_srgb" Text="Mark colour textures as sRGB (Starfield)" Tooltip="Starfield expects its colour textures to be marked as sRGB; the older games expect them unmarked. Picking the game sets this for you."/>
 
         <Separator/>
@@ -112,9 +148,9 @@
         <HBox Spacing="8" Slot.Padding="0,8,0,0">
             <Button Text="Reset to Game Defaults" Style="Flat" OnClicked="tex.reset" Tooltip="Put every format, colour space and mipmap setting back to what suits the chosen game."/>
             <Spacer Slot.Fill="1"/>
-            <Button Text="Cancel" OnClicked="tex.cancel" Tooltip="Don't build anything."/>
-            <Button Text="Build Without Changes" OnClicked="tex.skip" Tooltip="Build the archive with your textures exactly as they are."/>
-            <Button Text="Process &amp; Build" Style="Primary" OnClicked="tex.apply" Tooltip="Convert copies of your textures with these settings, then build the archive. Your original files are not changed."/>
+            <Button Name="cancel" Text="Cancel" OnClicked="tex.cancel" Tooltip="Don't build anything."/>
+            <Button Name="skip" Text="Build Without Changes" OnClicked="tex.skip" Tooltip="Build the archive with your textures exactly as they are."/>
+            <Button Name="apply" Text="Process &amp; Build" Style="Primary" OnClicked="tex.apply" Tooltip="Convert copies of your textures with these settings, then build the archive. Your original files are not changed."/>
         </HBox>
     </VBox>
 </Border>

@@ -8,6 +8,7 @@ module bam::gui;
 import std::io, std::io::file, std::io::path, std::collections::list, std::math, std::os::env, std::thread, std::atomic;
 import raven;
 import bam::formats, bam::core::detection, bam::core::threading, bam::core::project, bam::core::jobs, bam::diagnostics;
+import bam::upscale;
 
 const char[] MAIN_XML = $embed("../../resources/ui/main.xml");
 
@@ -15,7 +16,7 @@ struct View
 {
 	Window window;
 	Widget root;
-	TreeView tree;
+	Custom tree;   // the file list (file_list.c3)
 	Panel games;
 	TextInput filter;
 	ComboBox target;
@@ -23,6 +24,8 @@ struct View
 	Checkbox opt_retain;
 	Checkbox opt_embed;
 	Checkbox opt_align;
+	Checkbox opt_split;
+	Checkbox opt_auto_flags;
 	Checkbox opt_processes;
 	Checkbox opt_related;
 	Label view_title;
@@ -178,6 +181,8 @@ fn void on_action(Id sender, ZString action, void* user_data)
 		case "build.retain": dispatch({ .kind = SET_RETAIN, .value = view.opt_retain.is_checked() ? 1 : 0 });
 		case "build.embed": dispatch({ .kind = SET_EMBED, .value = view.opt_embed.is_checked() ? 1 : 0 });
 		case "build.align": dispatch({ .kind = SET_ALIGN, .value = view.opt_align.is_checked() ? 1 : 0 });
+		case "build.auto_flags": dispatch({ .kind = SET_AUTO_FLAGS, .value = view.opt_auto_flags.is_checked() ? 1 : 0 });
+		case "build.split": dispatch({ .kind = SET_SPLIT, .value = view.opt_split.is_checked() ? 1 : 0 });
 		case "extract.safe_mode": dispatch({ .kind = SET_PROCESSES, .value = view.opt_processes.is_checked() ? 1 : 0 });
 		case "extract.related": dispatch({ .kind = SET_RELATED, .value = view.opt_related.is_checked() ? 1 : 0 });
 		default:
@@ -234,7 +239,7 @@ fn CInt on_drop(Id target, DropEvent* event, void* user_data)
 	int node = -1;
 	if (event.x >= x && event.y >= y && event.x < x + w && event.y < y + h)
 	{
-		node = node_of(view.tree.get_item_at(event.x - x, event.y - y));
+		node = flist.node_at(event.y - y);
 		node = model.mode == PROJECT ? model.tree.folder_of(node) : 0;
 	}
 	dispatch_drop(event, node);
@@ -271,7 +276,6 @@ fn void? View.build(&self)
 	self.toast = find(content, "toast", Toast);
 	self.root = content;
 
-	self.tree = find(content, "tree", TreeView);
 	self.games = find(content, "games", Panel);
 	self.filter = find(content, "filter", TextInput);
 	self.target = find(content, "target", ComboBox);
@@ -279,6 +283,8 @@ fn void? View.build(&self)
 	self.opt_retain = find(content, "opt_retain", Checkbox);
 	self.opt_embed = find(content, "opt_embed", Checkbox);
 	self.opt_align = find(content, "opt_align", Checkbox);
+	self.opt_split = find(content, "opt_split", Checkbox);
+	self.opt_auto_flags = find(content, "opt_auto_flags", Checkbox);
 	self.opt_processes = find(content, "opt_processes", Checkbox);
 	self.opt_related = find(content, "opt_related", Checkbox);
 	self.view_title = find(content, "view_title", Label);
@@ -314,8 +320,7 @@ fn void? View.build(&self)
 			self.target.add_item(t.label().zstr_tcopy());
 		};
 	}
-	setup_tree(self.tree);
-	setup_tag_layer(find(content, "tree_box", Widget));
+	self.tree = setup_tree(find(content, "tree_box", Widget));
 	self.filter.set_changed_callback(&on_filter_changed, null);
 	self.filter.set_event_callback(&file_filter_event, null);
 	self.project_name.set_changed_callback(&on_project_name_changed, null);
@@ -349,11 +354,10 @@ fn void View.render(&self, Model* m)
 			tint_game_headers();
 		}
 		if (dirty & (DIRTY_GAMES | DIRTY_GAME_LIST)) render_game_list(m);
-		if (dirty & DIRTY_TREE) render_tree(self.tree, m);
+		if (dirty & DIRTY_TREE) render_tree(m);
 		if (dirty & DIRTY_TREE || (dirty & DIRTY_PROJECT && m.mode == PROJECT)) self.render_header(m);
-		if (dirty & DIRTY_SELECTION) render_tree_selection(self.tree, m);
+		if (dirty & DIRTY_SELECTION) render_tree_selection(m);
 		if (dirty & DIRTY_INCLUDE) render_included(m);
-		render_tags();   // the pills of the texture types follow the tree
 		if (dirty & (DIRTY_OPTIONS | DIRTY_PROJECT)) self.render_options(m);
 		if (dirty & DIRTY_DETAILS)
 		{
@@ -488,9 +492,13 @@ fn void View.render_options(&self, Model* m)
 	self.opt_retain.set_checked(o.retain_strings);
 	self.opt_embed.set_checked(o.embed_names);
 	self.opt_align.set_checked(o.align_blocks);
+	self.opt_split.set_checked(o.split_textures);
+	self.opt_split.set_enabled(o.target.can_split());
+	self.opt_auto_flags.set_checked(o.auto_flags);
 	bool tes4 = !o.target.is_ba2() && o.target != MORROWIND;
-	self.opt_retain.set_enabled(tes4);
-	self.opt_embed.set_enabled(tes4 && o.target.version() >= 104);
+	self.opt_auto_flags.set_enabled(tes4);
+	self.opt_retain.set_enabled(tes4 && !o.auto_flags);
+	self.opt_embed.set_enabled(tes4 && !o.auto_flags && o.target.version() >= 104);
 	self.opt_processes.set_checked(m.use_processes);
 	self.opt_related.set_checked(m.extract_related);
 
@@ -540,12 +548,12 @@ fn void View.render_status(&self, Model* m)
 	{
 		self.progress.set_value(m.job.fraction());
 		ui_stats.progress++;
-		bool textures = m.job.kind == BUILD && m.job.phase.load() == (int)BuildPhase.TEXTURES;
+		bool textures = m.job.kind != EXTRACT && m.job.phase.load() == (int)BuildPhase.TEXTURES;
 		long done = m.job.done.load();
 		long bytes = m.job.bytes.load();
 		job_rate.sample(m.job, done, bytes);
 		self.status_message.set_text(string::tformat_zstr("%s %s / %s files · %s · %s",
-			m.job.kind == EXTRACT ? "Extracting" : textures ? "Processing textures" : "Building",
+			m.job.kind == EXTRACT ? "Extracting" : m.job.kind == UPSCALE ? "Upscaling textures" : textures ? "Processing textures" : "Building",
 			thousands(done), thousands(m.job.total.load()), human_size(bytes), job_rate.describe()));
 	}
 }
@@ -830,6 +838,8 @@ fn int run(String[] args)
 	raven::error_set_callback(&on_raven_error);
 
 	model.init(args.len > 0 ? args[0] : "");
+	// what the GPU can do, found in the background for the texture dialog's AI row
+	upscale::check_async();
 	// files handed to Explorer by earlier drags (it has copied them by now)
 	@pool()
 	{
@@ -911,7 +921,7 @@ fn int check_ui()
 		io::eprintfn("layout failed: %s", err);
 		return 1;
 	}
-	String[*] names = { "tree", "tree_box", "games", "filter", "target", "level", "opt_retain", "opt_embed", "opt_align", "opt_processes", "opt_related",
+	String[*] names = { "tree", "tree_box", "games", "filter", "target", "level", "opt_retain", "opt_embed", "opt_align", "opt_split", "opt_auto_flags", "opt_processes", "opt_related",
 		"view_title", "title_box", "view_info", "codec_label", "project_name", "project_source", "project_stats", "details", "preview",
 		"status_game", "status_selection", "status_message", "status_cpu", "progress", "btn_cancel",
 		"btn_extract_selected", "btn_extract_all", "btn_close", "btn_build" };

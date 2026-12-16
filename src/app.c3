@@ -10,7 +10,7 @@
    bam --export-model <file.nif> <out-dir> <obj|fbx>
    bam --export-model <archive> <part of a path> <out-dir> <obj|fbx>
                                                write models as OBJ or FBX with their textures (PNG)
-   bam --convert-texture <in> <out> <GAME> [--downscale 50|25|12.5] [--as <path>]
+   bam --convert-texture <in> <out> <GAME> [--downscale 50|25|12.5] [--resample FILTER] [--ai fast|quality] [--as <path>]
                                                run one .dds through the texture processing
    bam --worker-extract <out> <list>           (internal: worker process)
 *>
@@ -56,10 +56,15 @@ fn void print_usage() @private
 	io::printn("  bam                                       start the GUI");
 	io::printn("  bam --list <archive>                      list the files of an archive");
 	io::printn("  bam --extract <archive>... <out-dir> [--workers]  extract every file (in worker processes)");
-	io::printn("  bam --build <folder> <out-file> <TARGET>  pack a folder into an archive");
+	io::printn("  bam --build <folder> <out-file> <TARGET> [--one-archive]  pack a folder, split like CAO (textures in their own archive)");
 	io::printn("  bam --games                               show the detected games");
 	io::printn("  bam --convert-texture <in.dds> <out.dds> <GAME> [texture options] [--as <archive path>]");
-	io::printn("      texture options: --downscale 50|25|12.5  --rule KIND=FORMAT  --filter MITCHELL|TRIANGLE|BOX  --no-separate-alpha");
+	io::printn("      texture options: --downscale 50|25|12.5  --resample FILTER  --filter FILTER  --rule KIND=FORMAT  --no-separate-alpha  --convert-all");
+	io::printn("      --resample is the downscale's filter, --filter the mipmaps' (default MITCHELL for both)");
+	io::printn("      --ai fast|quality  --ai-scale 2|4  --ai-alpha ai|lanczos  upscale with AI on the GPU (NVIDIA RTX) instead of downscaling");
+	io::print("  FILTER:");
+	foreach (f : Filter::values) io::printf(" %s", f.key);
+	io::printn();
 	io::printn("  bam --build <folder> <out-file> <TARGET> --textures [GAME] [texture options]  process the .dds files first");
 	io::print("  GAME:");
 	foreach (g : TexGame::values) io::printf(" %s", g.description);
@@ -136,6 +141,16 @@ fn int run_cli(String[] args) @private
 			}
 			if (!found) break;
 			p.options.embed_names = false;
+			// [--one-archive]: everything in <out-file>, flags as given (the 1.2.2 way)
+			if (args.len > 5 && args[5] == "--one-archive")
+			{
+				p.options.split_textures = false;
+				p.options.auto_flags = false;
+				String[] rest = mem::talloc_array(String, args.len - 1);
+				rest[:5] = args[:5];
+				rest[5..] = args[6..];
+				args = rest;
+			}
 			if (catch err = p.stage_folder(args[2])) return report(err, args[2]);
 			// [--textures [GAME] [texture options]]
 			TextureSettings tex;
@@ -284,7 +299,7 @@ fn int run_cli(String[] args) @private
 	return 2;
 }
 
-<* Texture settings from the command line: a GAME, then [--downscale 50|25|12.5]. *>
+<* Texture settings from the command line: a GAME, then the texture options of print_usage. *>
 fn TextureSettings? texture_options(String game, String[] rest) @private
 {
 	TextureSettings? s = BAD_OPTION~;
@@ -299,6 +314,11 @@ fn TextureSettings? texture_options(String game, String[] rest) @private
 		if (opt == "--no-separate-alpha")
 		{
 			ts.separate_alpha = false;
+			continue;
+		}
+		if (opt == "--convert-all")
+		{
+			ts.keep_compatible = false;
 			continue;
 		}
 		if (i + 1 >= rest.len) break;
@@ -330,14 +350,35 @@ fn TextureSettings? texture_options(String game, String[] rest) @private
 				}
 				if (!found) return BAD_OPTION~;
 			case "--filter":
-				bool found;
-				foreach (f : Filter::values)
+				Filter? f = textures::filter_from_name(rest[i]);
+				if (catch f) return BAD_OPTION~;
+				ts.filter = f;
+			case "--resample":
+				Filter? f = textures::filter_from_name(rest[i]);
+				if (catch f) return BAD_OPTION~;
+				ts.downscale_filter = f;
+			case "--ai":
+				switch (rest[i])
 				{
-					if (f.description != rest[i]) continue;
-					ts.filter = f;
-					found = true;
+					case "fast": ts.ai.model = FAST;
+					case "quality": ts.ai.model = QUALITY;
+					default: return BAD_OPTION~;
 				}
-				if (!found) return BAD_OPTION~;
+				ts.ai.on = true;
+			case "--ai-scale":
+				switch (rest[i])
+				{
+					case "2": ts.ai.scale = 2;
+					case "4": ts.ai.scale = 4;
+					default: return BAD_OPTION~;
+				}
+			case "--ai-alpha":
+				switch (rest[i])
+				{
+					case "ai": ts.ai.alpha = AI;
+					case "lanczos": ts.ai.alpha = LANCZOS;
+					default: return BAD_OPTION~;
+				}
 			default:
 				break;
 		}

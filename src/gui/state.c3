@@ -57,6 +57,8 @@ enum MsgKind : char
 	EXTRACT_SELECTED,
 	CONVERT_MODELS,     // value: a ModelFormat (the selected models to OBJ / FBX)
 	EXPORT_TEXTURES,    // value: a PictureFormat (the selected textures to PNG / BMP / TGA)
+	UPSCALE_TEXTURES,   // the selected textures: the texture dialog, to upscale them with AI
+	UPSCALE_CONFIRMED,  // its answer (tex): ask for a folder and start the upscale
 	PREVIEW_MODELS,     // the selected models, together in the large preview
 	EXTRACT_ALL,
 	CANCEL_JOB,
@@ -75,6 +77,8 @@ enum MsgKind : char
 	SET_RETAIN,
 	SET_EMBED,
 	SET_ALIGN,
+	SET_SPLIT,          // value: textures in their own archive (BuildOptions.split_textures)
+	SET_AUTO_FLAGS,     // value: BSA options from the archive's contents (BuildOptions.auto_flags)
 	SET_PROCESSES,
 	SET_RELATED,
 	TOGGLE_THEME,
@@ -94,7 +98,7 @@ struct Msg
 	String text;
 	String[] paths;    // DROP_FILES
 	int[] nodes;       // SELECTION_CHANGED: the selected nodes
-	TextureSettings tex; // BUILD_CONFIRMED
+	TextureSettings tex; // BUILD_CONFIRMED, UPSCALE_CONFIRMED
 }
 
 <* How an archive picked in the explorer joins the archives on show. *>
@@ -480,6 +484,12 @@ fn void Model.update(&self, Msg msg)
 			self.convert_models(msg.value == 1 ? FBX : OBJ);
 		case EXPORT_TEXTURES:
 			self.export_textures(PictureFormat::from_ordinal((int)msg.value));
+		case UPSCALE_TEXTURES:
+			self.ask_upscale();
+		case UPSCALE_CONFIRMED:
+			self.tex = msg.tex;
+			self.tex_chosen = true;
+			self.start_upscale();
 		case PREVIEW_MODELS:
 			self.preview_models();
 		case TOGGLE_INCLUDE:
@@ -564,6 +574,14 @@ fn void Model.update(&self, Msg msg)
 		case SET_ALIGN:
 			self.project.options.align_blocks = msg.value != 0;
 			self.project.dirty = true;
+		case SET_AUTO_FLAGS:
+			self.project.options.auto_flags = msg.value != 0;
+			self.project.dirty = true;
+			self.dirty |= DIRTY_OPTIONS | DIRTY_PROJECT;
+		case SET_SPLIT:
+			self.project.options.split_textures = msg.value != 0;
+			self.project.dirty = true;
+			self.dirty |= DIRTY_PROJECT;
 		case SET_PROCESSES:
 			self.use_processes = msg.value != 0;
 		case SET_RELATED:
@@ -1155,6 +1173,13 @@ fn void Model.preview(&self, sz index)
 		if (self.mode == PROJECT)
 		{
 			target = self.project.location(self.project.files.get_ref(index), tmem);
+			if (is_archive_path(target))
+			{
+				// a staged .bsa / .ba2 opens here, where its files can be seen and extracted
+				String[1] one = { target };
+				self.open_archives(&one);
+				return;
+			}
 		}
 		else
 		{
@@ -1335,19 +1360,35 @@ fn void Model.poll_job(&self)
 	self.job = null;
 	busy_archives.clear();
 	close_unused_archives();
-	String verb = job.kind == EXTRACT ? "Extracted" : "Built";
+	String verb = job.kind == EXTRACT ? "Extracted" : job.kind == UPSCALE ? "Upscaled" : "Built";
 	switch (job.get_state())
 	{
 		case DONE:
 			self.set_message("%s %d files (%s) in %.1fs → %s", verb, job.done.load(), human_size(job.bytes.load()), job.seconds, self.job_target);
 			if (job.kind == BUILD)
 			{
-				show_toast(string::tformat("Archive built: %s", path_name(self.job_target)), true);
+				if (job.archive_count() <= 1) show_toast(string::tformat("Archive built: %s", path_name(self.job_target)), true);
+				if (job.archive_count() > 1)
+				{
+					DString names;
+					names.tinit();
+					foreach (k, o : job.outs) names.appendf("%s%s", k ? ", " : "", path_name(o));
+					show_toast(string::tformat("%d archives built: %s", job.archive_count(), names.str_view()), true);
+					self.set_message("Built %d archives in %.1fs: %s", job.archive_count(), job.seconds, names.str_view());
+				}
 				if (job.process_textures)
 				{
 					self.set_message("Built %s in %.1fs. Textures: %d converted, %d already as wanted, %d kept as they are (see the log).",
 						path_name(self.job_target), job.seconds, job.tex_converted.load(), job.tex_unchanged.load(), job.tex_skipped.load());
 				}
+			}
+			else if (job.kind == UPSCALE)
+			{
+				int made = job.tex_converted.load();
+				int kept = job.tex_skipped.load();
+				show_toast(string::tformat("%d %s upscaled", made, made == 1 ? "texture" : "textures"), true);
+				self.set_message("Upscaled %d %s in %.1fs → %s%s", made, made == 1 ? "texture" : "textures", job.seconds, self.job_target,
+					kept ? string::tformat("; %d could not be (see the log)", kept) : "");
 			}
 			else
 			{
@@ -1483,7 +1524,10 @@ fn void Model.start_build(&self, bool process)
 {
 	if (self.job && self.job.is_running()) return;
 	Target t = self.project.options.target;
-	String? out = ask_save_archive(self.project.name, t.extension());
+	// a set split like CAO's is named after the plugin: the dialog asks for the main archive's name
+	bool split = self.project.options.split_textures && t.can_split();
+	String suggested = split && t.is_ba2() ? string::tformat("%s - Main", self.project.name) : self.project.name;
+	String? out = ask_save_archive(suggested, t.extension());
 	if (catch out) return;
 	self.project.output = self.project.keep(out);
 	Job*? job = jobs::start_build(&self.project, out, process ? &self.tex : null);

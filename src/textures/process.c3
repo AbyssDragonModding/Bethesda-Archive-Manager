@@ -8,7 +8,7 @@
 *>
 module bam::textures;
 import std::math, std::collections::list;
-import bam::formats::dds, bam::formats::bin;
+import bam::formats::dds, bam::formats::bin, bam::upscale, bam::core::threading;
 
 enum Outcome : char
 {
@@ -36,9 +36,10 @@ fn uint scaled(uint size, int shift)
 }
 
 <* Processes one .dds file (its bytes) stored at `path` in the archive; a `tag` set by hand overrides what the name says. *>
-fn Processed? process(String path, char[] file, TextureSettings* s, Allocator allocator, TexTag tag = AUTO)
+fn Processed? process(String path, char[] file, TextureSettings* s, Allocator allocator, TexTag tag = AUTO, Batch* cancel = null)
 {
-	Processed r = { .kind = effective_tag(path, tag).kind() };
+	TexTag type = effective_tag(path, tag);
+	Processed r = { .kind = type.kind() };
 	DdsInfo? parsed = dds::parse(file);
 	if (catch parsed)
 	{
@@ -99,7 +100,7 @@ fn Processed? process(String path, char[] file, TextureSettings* s, Allocator al
 			// the game's own UI textures are UNORM even where its colour maps are sRGB
 			out_dxgi = rule.format.dxgi(rule.srgb && s.write_srgb && r.kind != UI);
 		}
-		else if (!can_encode(info.dxgi) && (s.downscale || rule.mips != (info.mips > 1)))
+		else if (!can_encode(info.dxgi) && (s.downscale || s.ai.on || rule.mips != (info.mips > 1)))
 		{
 			// a format this cannot write: the nearest one that keeps alpha
 			out_dxgi = alpha ? dds::DXGI_BC7_UNORM : dds::DXGI_BC1_UNORM;
@@ -107,9 +108,27 @@ fn Processed? process(String path, char[] file, TextureSettings* s, Allocator al
 		int shift = r.kind == UI && !s.downscale_ui ? 0 : s.downscale;
 		uint w = scaled(info.width, shift);
 		uint h = scaled(info.height, shift);
+		// AI upscale (bam::upscale, on the GPU): instead of a downscale
+		if (s.ai.on)
+		{
+			w = info.width * s.ai.factor();
+			h = info.height * s.ai.factor();
+		}
 		// a downscaled texture always gets a fresh mip chain, whatever its rule says
 		bool resized = w != info.width || h != info.height;
 		uint levels = rule.mips || resized ? full_mip_count(w, h) : 1;
+
+		// as CAO: a block-compressed texture the game reads, at its size, with a full mip chain, goes in as it is
+		if (s.keep_compatible && !resized && game_reads(s.game, info.dxgi) && (!rule.mips || info.mips == levels))
+		{
+			bool srgb_now = base_format(info.dxgi) != info.dxgi;
+			bool srgb_wanted = rule.srgb && s.write_srgb && r.kind != UI;
+			if (rule.format == KEEP || !s.write_srgb || srgb_now == srgb_wanted)
+			{
+				r.outcome = UNCHANGED;
+				return r;
+			}
+		}
 
 		// cheap paths: same size and pixel format
 		if (w == info.width && h == info.height && base_format(out_dxgi) == base_format(info.dxgi))
@@ -150,7 +169,16 @@ fn Processed? process(String path, char[] file, TextureSettings* s, Allocator al
 		for (uint f = 0; f < faces; f++)
 		{
 			Image level = decode(info.dxgi, body[(sz)(face_size * f)..], info.width, info.height, tmem)!;
-			if (w != info.width || h != info.height) level = resample(&level, w, h, &opt, tmem);
+			if (s.ai.on)
+			{
+				level = upscale::upscale_image(&level, type, &s.ai, tmem, cancel)!;
+			}
+			else if (w != info.width || h != info.height)
+			{
+				ResampleOptions down = opt;
+				down.filter = s.downscale_filter;
+				level = resample(&level, w, h, &down, tmem);
+			}
 			for (uint m = 0; m < levels; m++)
 			{
 				if (m > 0)
